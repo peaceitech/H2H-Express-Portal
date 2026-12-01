@@ -5,12 +5,12 @@ export const ROLES = [
   {
     value: "owner",
     label: "Owner",
-    description: "Everything, including the Payments page, staff, routes and the exchange rate.",
+    description: "Everything, including the Payments page, staff, routes, settings and the exchange rate.",
   },
   {
     value: "manager",
     label: "Manager",
-    description: "Packages, customers, requests and routes, and takes payments. Can't see the Payments page or manage staff.",
+    description: "Packages, customers, requests and boxes, and takes payments. Can't see the Payments page, routes, staff or settings.",
   },
   {
     value: "front_desk",
@@ -37,8 +37,6 @@ const ACCESS = {
     "payments.record",
     "customers.view",
     "requests.view",
-    "routes.manage",
-    "settings.view",
     "chat.use",
     // Bags: everything, including reopening sealed bags, settling exceptions and reports.
     "bags.view",
