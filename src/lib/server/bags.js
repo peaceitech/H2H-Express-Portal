@@ -171,7 +171,7 @@ export async function createBag(db, user, body) {
   const now = new Date();
   const seq = await nextSequence(db, "bag");
   const bag = {
-    code: `H2H-BAG-${String(seq).padStart(5, "0")}`,
+    code: `H2H-BOX-${String(seq).padStart(5, "0")}`,
     origin: { code: origin.code, name: origin.name, country: origin.country },
     destination: { code: destination.code, name: destination.name, country: destination.country },
     status: BAG_STATUS.OPEN,

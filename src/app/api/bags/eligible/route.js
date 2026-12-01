@@ -2,7 +2,7 @@ import { requireAccess } from "@/lib/server/auth";
 import { bagErrorResponse, eligiblePackages } from "@/lib/server/bags";
 import { getDb } from "@/lib/server/mongodb";
 
-// GET /api/bags/eligible?bag=H2H-BAG-00001&q=: packages that can go into that bag (received at
+// GET /api/bags/eligible?bag=H2H-BOX-00001&q=: packages that can go into that bag (received at
 // its origin branch, heading to its destination country, not in another bag).
 export async function GET(request) {
   const access = await requireAccess("bags.create");

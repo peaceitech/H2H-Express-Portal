@@ -94,7 +94,7 @@ export const HISTORY_LABELS = {
 // A bag in transit longer than this is shown as delayed.
 export const DELAY_DAYS = 7;
 
-export const BAG_CODE = /^H2H-BAG-\d{5,}$/;
+export const BAG_CODE = /^H2H-BOX-\d{5,}$/;
 
 export function bagWeight(items) {
   return Math.round(items.reduce((sum, item) => sum + (Number(item.weight) || 0), 0) * 100) / 100;
