@@ -239,7 +239,8 @@ export function NewPackageForm({ prefill = null }) {
       ? directionConfig.defaultBranch
       : branches[0][0];
   const branch = directionConfig.branches[activeBranchCode];
-  const totalKg = items.reduce((sum, item) => sum + (Number.parseFloat(item.kg) || 0), 0);
+  // Fixed-price items have no weight; only the per-kg lines add up.
+  const totalKg = items.reduce((sum, item) => sum + (item.priceId ? 0 : Number.parseFloat(item.kg) || 0), 0);
   const shippingOption = SHIPPING_OPTIONS.find((option) => option.value === shipping);
   const rates = useShippingRates();
   const routeRates = rates[directionConfig.code];
@@ -259,7 +260,7 @@ export function NewPackageForm({ prefill = null }) {
     (item) =>
       item.description.trim() &&
       Number.parseInt(item.qty, 10) >= 1 &&
-      Number.parseFloat(item.kg) > 0,
+      (item.priceId || Number.parseFloat(item.kg) > 0),
   );
   const steps = [
     { id: "step-package", title: "Package", done: true },
@@ -682,17 +683,27 @@ export function NewPackageForm({ prefill = null }) {
                         value={item.qty}
                         onChange={(event) => updateItem(item.id, "qty", event.target.value)}
                       />
-                      <Input
-                        name={`item-kg-${item.id}`}
-                        aria-label={`Item ${index + 1} weight in kilograms`}
-                        type="number"
-                        step="0.1"
-                        min="0.1"
-                        required
-                        className="font-mono"
-                        value={item.kg}
-                        onChange={(event) => updateItem(item.id, "kg", event.target.value)}
-                      />
+                      {fixed ? (
+                        // Fixed-price items are priced by quantity, so no weight is asked for.
+                        <span
+                          className="text-center text-sm text-muted-foreground"
+                          title="Priced by quantity, no weight needed"
+                        >
+                          —
+                        </span>
+                      ) : (
+                        <Input
+                          name={`item-kg-${item.id}`}
+                          aria-label={`Item ${index + 1} weight in kilograms`}
+                          type="number"
+                          step="0.1"
+                          min="0.1"
+                          required
+                          className="font-mono"
+                          value={item.kg}
+                          onChange={(event) => updateItem(item.id, "kg", event.target.value)}
+                        />
+                      )}
                       <Button
                         type="button"
                         variant="ghost"

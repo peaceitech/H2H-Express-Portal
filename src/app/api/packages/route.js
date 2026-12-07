@@ -53,10 +53,12 @@ function parsePackage(body) {
   if (!items.length) throw new InvalidRequest("Add at least one item");
   const parsedItems = items.map((item, index) => {
     const qty = Number.parseInt(item?.qty, 10);
-    const kg = Number.parseFloat(item?.kg);
-    if (!(qty >= 1) || !(kg > 0)) throw new InvalidRequest(`Item ${index + 1} needs a quantity and weight`);
     // Which fixed price the line uses (null: charged by weight), and the price typed for a range.
     const priceId = typeof item?.priceId === "string" && item.priceId ? item.priceId.slice(0, 30) : null;
+    // Fixed-price items are priced by quantity alone, so they carry no weight.
+    const kg = priceId ? 0 : Number.parseFloat(item?.kg);
+    if (!(qty >= 1)) throw new InvalidRequest(`Item ${index + 1} needs a quantity`);
+    if (!priceId && !(kg > 0)) throw new InvalidRequest(`Item ${index + 1} needs a weight`);
     const unitPrice = priceId && item?.unitPrice !== undefined && item.unitPrice !== "" ? Number(item.unitPrice) : null;
     return { description: text(item.description, `Item ${index + 1} description`), qty, kg, priceId, unitPrice };
   });

@@ -116,8 +116,9 @@ export function packageText(pkg, rate = null) {
   const last = pkg.events.at(-1);
   const items = pkg.items
     .map((item) => {
-      const fixed = item.priceId ? ` · ${escapeHtml(pkg.currency ?? "CAD")} ${Number(item.amount).toFixed(2)}` : "";
-      return `• ${escapeHtml(item.description)} × ${item.qty} (${item.kg} kg${fixed})`;
+      // Fixed-price items show their price; the rest show their weight.
+      const detail = item.priceId ? `${escapeHtml(pkg.currency ?? "CAD")} ${Number(item.amount).toFixed(2)}` : `${item.kg} kg`;
+      return `• ${escapeHtml(item.description)} × ${item.qty} (${detail})`;
     })
     .join("\n");
   const delivered = last.step === "delivered";
