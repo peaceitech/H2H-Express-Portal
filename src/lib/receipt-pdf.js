@@ -96,7 +96,10 @@ export async function buildReceiptPdf(receipt, trackUrl) {
   row("Sender", [receipt.sender.name, receipt.sender.phone]);
   row("Receiver", [receipt.receiver.name, receipt.receiver.phone]);
   divider();
-  receipt.items.forEach((item) => row(`${item.description} × ${item.qty}`, `${item.kg} kg`));
+  // Fixed-price items show what they cost; the rest are covered by the weight charge.
+  receipt.items.forEach((item) =>
+    row(`${item.description} × ${item.qty}`, item.priceId ? `${item.kg} kg · ${money(item.amount)}` : `${item.kg} kg`),
+  );
   divider();
   row("Total weight", `${receipt.totalKg.toFixed(1)} kg`);
   row("Charged", money(receipt.fee));

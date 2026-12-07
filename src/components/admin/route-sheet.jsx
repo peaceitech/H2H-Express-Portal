@@ -53,6 +53,7 @@ function initialForm(route, rates) {
       arrive: "",
       normal: "",
       express: "",
+      priceItems: [],
       hub: "",
       city: "",
       branches: [{ key, name: "", address: "" }],
@@ -67,6 +68,13 @@ function initialForm(route, rates) {
     arrive: route.arrive ?? "",
     normal: rates[route.code]?.normal ?? "",
     express: rates[route.code]?.express ?? "",
+    priceItems: (rates[route.code]?.items ?? []).map((item) => ({
+      key: newKey("price"),
+      id: item.id,
+      name: item.name,
+      price: String(item.price),
+      maxPrice: item.maxPrice ? String(item.maxPrice) : "",
+    })),
     hub: route.hub ?? "",
     city: route.city ?? "",
     branches: Object.entries(route.branches).map(([key, branch]) => ({ key, ...branch })),
@@ -96,6 +104,13 @@ function validate(form, route, routes) {
       errors[value] = "Enter a price above 0, or leave it empty.";
     }
   }
+  form.priceItems.forEach((item, index) => {
+    const low = Number.parseFloat(item.price);
+    const high = Number.parseFloat(item.maxPrice);
+    if (!item.name.trim()) errors[`items.${index}`] = "Give the item a name.";
+    else if (!(low > 0)) errors[`items.${index}`] = "Enter a price above 0.";
+    else if (item.maxPrice !== "" && !(high > low)) errors[`items.${index}`] = "The highest price must be above the lowest.";
+  });
   form.branches.forEach((branch, index) => {
     if (!branch.name.trim()) errors[`branch-${index}-name`] = "Enter the branch name.";
     if (!branch.address.trim()) errors[`branch-${index}-address`] = "Enter the address.";
@@ -192,6 +207,14 @@ function RouteForm({ route, onDone }) {
     });
   }
 
+  function setPriceItem(index, field, value) {
+    set({
+      priceItems: form.priceItems.map((item, position) =>
+        position === index ? { ...item, [field]: value } : item,
+      ),
+    });
+  }
+
   function removeBranch(index) {
     const branches = form.branches.filter((_, position) => position !== index);
     const kept = branches.some((branch) => branch.key === form.defaultBranch);
@@ -223,8 +246,14 @@ function RouteForm({ route, onDone }) {
       ),
       defaultBranch: form.defaultBranch,
     };
-    const hasRates = form.normal !== "" || form.express !== "";
-    const rates = hasRates ? { normal: form.normal, express: form.express } : null;
+    const items = form.priceItems.map(({ id, name, price, maxPrice }) => ({
+      ...(id && { id }),
+      name: name.trim(),
+      price,
+      ...(maxPrice !== "" && { maxPrice }),
+    }));
+    const hasRates = form.normal !== "" || form.express !== "" || items.length > 0;
+    const rates = hasRates ? { normal: form.normal, express: form.express, items } : null;
     run("save", () => saveRoute(saved, { rates, previousCode, isNew: !route }));
   }
 
@@ -355,6 +384,86 @@ function RouteForm({ route, onDone }) {
               </Field>
             ))}
           </div>
+        </Section>
+
+        <Section
+          title="Fixed-price items"
+          description="Items charged a set price each, whatever they weigh (Normal and Express alike). Everything else is charged per kg. Fill in a highest price for a range, e.g. laptops 120–250."
+        >
+          {form.priceItems.length > 0 && (
+            <div className="grid gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_2rem] gap-2 text-xs font-medium text-muted-foreground">
+                <span>Item</span>
+                <span>Price ({form.currency})</span>
+                <span>Up to (optional)</span>
+              </div>
+              {form.priceItems.map((item, index) => {
+                const error = errors[`items.${index}`];
+                const rowId = `price-${item.key}`;
+                return (
+                  <div key={item.key} className="grid gap-1">
+                    <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_2rem] items-center gap-2">
+                      <Input
+                        id={`${rowId}-name`}
+                        aria-label={`Fixed-price item ${index + 1} name`}
+                        placeholder="e.g. PS5"
+                        value={item.name}
+                        onChange={(event) => setPriceItem(index, "name", event.target.value)}
+                        {...errorProps(rowId, error)}
+                      />
+                      <Input
+                        aria-label={`${item.name || `Item ${index + 1}`} price`}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        className="font-mono"
+                        value={item.price}
+                        onChange={(event) => setPriceItem(index, "price", event.target.value)}
+                        {...errorProps(rowId, error)}
+                      />
+                      <Input
+                        aria-label={`${item.name || `Item ${index + 1}`} highest price`}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        placeholder="—"
+                        className="font-mono"
+                        value={item.maxPrice}
+                        onChange={(event) => setPriceItem(index, "maxPrice", event.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Remove ${item.name || `item ${index + 1}`}`}
+                        onClick={() => set({ priceItems: form.priceItems.filter((_, position) => position !== index) })}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </Button>
+                    </div>
+                    <FieldError id={`${rowId}-error`} message={error} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            onClick={() =>
+              set({
+                priceItems: [...form.priceItems, { key: newKey("price"), id: "", name: "", price: "", maxPrice: "" }],
+              })
+            }
+          >
+            <Plus aria-hidden="true" />
+            Add fixed-price item
+          </Button>
         </Section>
 
         <Section

@@ -55,7 +55,10 @@ function row(label, value) {
 function confirmationHtml(pkg, trackUrl, withLogo) {
   const balance = Math.max(0, pkg.charge - pkg.amountPaid);
   const items = pkg.items
-    .map((item) => `${escapeHtml(item.description)} × ${item.qty} (${item.kg} kg)`)
+    .map((item) => {
+      const fixed = item.priceId ? ` · ${money(item.amount, pkg.currency)}` : "";
+      return `${escapeHtml(item.description)} × ${item.qty} (${item.kg} kg${fixed})`;
+    })
     .join("<br>");
 
   return `<!doctype html>

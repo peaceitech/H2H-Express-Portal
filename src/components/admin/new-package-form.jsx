@@ -8,7 +8,8 @@ import { HANDLING } from "@/lib/handling";
 import { useProfile } from "@/components/admin/profile-store";
 import { PackageReceiptDialog } from "@/components/admin/package-receipt";
 import { uploadPackagePhotos } from "@/lib/upload-photos";
-import { formatMoney, getRate, useShippingRates } from "@/components/admin/pricing-store";
+import { formatMoney, useShippingRates } from "@/components/admin/pricing-store";
+import { isRange, priceItems, priceLabel, priceList } from "@/lib/pricing";
 import { useRoutes } from "@/components/admin/routes-store";
 import { DIRECTIONS, RouteLabel } from "@/components/admin/shipping-routes";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -27,6 +28,9 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+
+// The type-select value for "Other" lines, charged per kg.
+const PER_KG = "per-kg";
 
 const SHIPPING_OPTIONS = [
   { value: "normal", title: "Normal", detail: "About 8 days", icon: Truck },
@@ -238,9 +242,15 @@ export function NewPackageForm({ prefill = null }) {
   const totalKg = items.reduce((sum, item) => sum + (Number.parseFloat(item.kg) || 0), 0);
   const shippingOption = SHIPPING_OPTIONS.find((option) => option.value === shipping);
   const rates = useShippingRates();
-  const rate = getRate(rates, directionConfig.code, shipping);
+  const routeRates = rates[directionConfig.code];
+  const fixedPrices = priceList(routeRates);
   const { currency } = directionConfig;
-  const fee = rate === null ? null : Math.round(rate * totalKg * 100) / 100;
+  // Fixed-price items cost their price × qty; "Other" items are charged per kg (see lib/pricing).
+  const priced = priceItems(items, routeRates, shipping);
+  const { rate } = priced;
+  const fee = priced.incomplete ? null : priced.total;
+  const hasFixed = items.some((item) => item.priceId);
+  const money = (value) => formatMoney(value, currency).replace(`${currency} `, "");
   const payAtPickup = paymentMethod === "pickup";
   const paidNow = payAtPickup ? 0 : Number.parseFloat(amountPaid) || 0;
   const outstanding = fee === null ? null : Math.max(0, fee - paidNow);
@@ -269,6 +279,10 @@ export function NewPackageForm({ prefill = null }) {
 
   function changeDirection(next) {
     setDirection(next);
+    // Each route has its own fixed prices, so lines go back to "Other" on a new route.
+    if (next !== direction) {
+      setItems((current) => current.map((item) => ({ ...item, priceId: null, unitPrice: "" })));
+    }
     setBranchCode(routeOf(next).defaultBranch);
     setSubmitted(false);
   }
@@ -287,6 +301,24 @@ export function NewPackageForm({ prefill = null }) {
     );
   }
 
+  // Picks a fixed price for the line (or "Other", charged per kg) and names the line after it.
+  function chooseType(id, priceId) {
+    setItems((current) =>
+      current.map((item) => {
+        if (item.id !== id) return item;
+        const previous = fixedPrices.find((entry) => entry.id === item.priceId);
+        const next = fixedPrices.find((entry) => entry.id === priceId);
+        const untouched = !item.description.trim() || item.description === previous?.name;
+        return {
+          ...item,
+          priceId: next ? next.id : null,
+          unitPrice: "",
+          description: next && untouched ? next.name : !next && untouched ? "" : item.description,
+        };
+      }),
+    );
+  }
+
   function addItem() {
     setItems((current) => [
       ...current,
@@ -295,6 +327,8 @@ export function NewPackageForm({ prefill = null }) {
         description: "",
         qty: "1",
         kg: "",
+        priceId: null,
+        unitPrice: "",
       },
     ]);
   }
@@ -341,10 +375,12 @@ export function NewPackageForm({ prefill = null }) {
       phone: value("receiverPhone"),
       address: value("receiverAddress"),
     };
-    const packageItems = items.map(({ description, qty, kg }) => ({
+    const packageItems = items.map(({ description, qty, kg, priceId, unitPrice }) => ({
       description,
       qty,
       kg,
+      priceId: priceId || null,
+      ...(priceId && unitPrice !== "" && { unitPrice }),
     }));
 
     try {
@@ -383,6 +419,9 @@ export function NewPackageForm({ prefill = null }) {
         throw new Error(`Server returned HTTP ${response.status}`);
       }
       if (!result.success) throw new Error(result.error || "Couldn't save the package");
+      // The server prices the package itself; show what it charged.
+      const charged = result.charge ?? charge;
+      const taken = result.paid ?? paid;
 
       setSaving({ state: "idle" });
       setSubmitted(true);
@@ -396,12 +435,12 @@ export function NewPackageForm({ prefill = null }) {
         branch,
         sender,
         receiver: receiverDetails,
-        items: packageItems,
+        items: result.items ?? packageItems,
         totalKg,
         currency,
-        fee: charge,
-        paid,
-        balance: Math.max(0, charge - paid),
+        fee: charged,
+        paid: taken,
+        balance: Math.max(0, charged - taken),
         method: { cash: "Cash", transfer: "Transfer", pickup: "Pay at pickup" }[paymentMethod],
         cashier,
         trackUrl: result.trackUrl,
@@ -576,53 +615,98 @@ export function NewPackageForm({ prefill = null }) {
                 <span>Qty</span>
                 <span>KG</span>
               </div>
-              {items.map((item, index) => (
-                <div
-                  key={item.id}
-                  className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem_2.25rem] items-center gap-2"
-                >
-                  <Input
-                    name={`item-desc-${item.id}`}
-                    aria-label={`Item ${index + 1} description`}
-                    placeholder="e.g. Clothes"
-                    autoComplete="off"
-                    required
-                    value={item.description}
-                    onChange={(event) => updateItem(item.id, "description", event.target.value)}
-                  />
-                  <Input
-                    name={`item-qty-${item.id}`}
-                    aria-label={`Item ${index + 1} quantity`}
-                    type="number"
-                    min="1"
-                    required
-                    className="font-mono"
-                    value={item.qty}
-                    onChange={(event) => updateItem(item.id, "qty", event.target.value)}
-                  />
-                  <Input
-                    name={`item-kg-${item.id}`}
-                    aria-label={`Item ${index + 1} weight in kilograms`}
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    required
-                    className="font-mono"
-                    value={item.kg}
-                    onChange={(event) => updateItem(item.id, "kg", event.target.value)}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Remove item ${index + 1}`}
-                    disabled={items.length === 1}
-                    onClick={() => removeItem(item.id)}
-                  >
-                    <X />
-                  </Button>
-                </div>
-              ))}
+              {items.map((item, index) => {
+                const fixed = fixedPrices.find((entry) => entry.id === item.priceId);
+                const line = priced.lines[index];
+                return (
+                  <div key={item.id} className="grid gap-1.5">
+                    {fixedPrices.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={fixed ? fixed.id : PER_KG}
+                          onValueChange={(value) => chooseType(item.id, value === PER_KG ? null : value)}
+                        >
+                          <SelectTrigger
+                            className="min-w-0 flex-1"
+                            aria-label={`Item ${index + 1} price type`}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={PER_KG}>
+                              Other · {rate === null ? "per kg (no rate set)" : `${money(rate)} ${currency}/kg`}
+                            </SelectItem>
+                            {fixedPrices.map((entry) => (
+                              <SelectItem key={entry.id} value={entry.id}>
+                                {entry.name} · {priceLabel(entry, money)} {currency}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {fixed && isRange(fixed) && (
+                          <Input
+                            aria-label={`${fixed.name} price, ${money(fixed.price)} to ${money(fixed.maxPrice)}`}
+                            type="number"
+                            step="0.01"
+                            min={fixed.price}
+                            max={fixed.maxPrice}
+                            required
+                            placeholder="Price"
+                            className="h-8 w-24 font-mono"
+                            value={item.unitPrice ?? ""}
+                            onChange={(event) => updateItem(item.id, "unitPrice", event.target.value)}
+                          />
+                        )}
+                        <span className="w-24 shrink-0 text-right font-mono text-xs text-muted-foreground">
+                          {line?.amount == null ? "—" : formatMoney(line.amount, currency)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem_2.25rem] items-center gap-2">
+                      <Input
+                        name={`item-desc-${item.id}`}
+                        aria-label={`Item ${index + 1} description`}
+                        placeholder="e.g. Clothes"
+                        autoComplete="off"
+                        required
+                        value={item.description}
+                        onChange={(event) => updateItem(item.id, "description", event.target.value)}
+                      />
+                      <Input
+                        name={`item-qty-${item.id}`}
+                        aria-label={`Item ${index + 1} quantity`}
+                        type="number"
+                        min="1"
+                        required
+                        className="font-mono"
+                        value={item.qty}
+                        onChange={(event) => updateItem(item.id, "qty", event.target.value)}
+                      />
+                      <Input
+                        name={`item-kg-${item.id}`}
+                        aria-label={`Item ${index + 1} weight in kilograms`}
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        required
+                        className="font-mono"
+                        value={item.kg}
+                        onChange={(event) => updateItem(item.id, "kg", event.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove item ${index + 1}`}
+                        disabled={items.length === 1}
+                        onClick={() => removeItem(item.id)}
+                      >
+                        <X />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             <Button type="button" variant="outline" className="border-dashed" onClick={addItem}>
@@ -839,6 +923,18 @@ export function NewPackageForm({ prefill = null }) {
               <SummaryRow label="Total weight">
                 <span className="font-mono">{totalKg.toFixed(1)}</span> kg
               </SummaryRow>
+              {hasFixed && (
+                <>
+                  <SummaryRow label="Fixed-price items">
+                    <span className="font-mono">{formatMoney(priced.fixedTotal, currency)}</span>
+                  </SummaryRow>
+                  {priced.kgCharged > 0 && (
+                    <SummaryRow label={`Per kg (${priced.kgCharged.toFixed(1)} kg)`}>
+                      <span className="font-mono">{rate === null ? "—" : formatMoney(priced.kgTotal, currency)}</span>
+                    </SummaryRow>
+                  )}
+                </>
+              )}
             </dl>
 
             <div className="flex items-baseline justify-between gap-3 rounded-lg border border-brand/60 bg-sidebar-accent p-3">

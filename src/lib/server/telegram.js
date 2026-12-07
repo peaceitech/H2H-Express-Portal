@@ -114,7 +114,12 @@ function stepLabel(pkg) {
 export function packageText(pkg, rate = null) {
   const express = pkg.shipping === "express";
   const last = pkg.events.at(-1);
-  const items = pkg.items.map((item) => `• ${escapeHtml(item.description)} × ${item.qty} (${item.kg} kg)`).join("\n");
+  const items = pkg.items
+    .map((item) => {
+      const fixed = item.priceId ? ` · ${escapeHtml(pkg.currency ?? "CAD")} ${Number(item.amount).toFixed(2)}` : "";
+      return `• ${escapeHtml(item.description)} × ${item.qty} (${item.kg} kg${fixed})`;
+    })
+    .join("\n");
   const delivered = last.step === "delivered";
   const due = Math.max(0, Math.round((pkg.charge - pkg.amountPaid) * 100) / 100);
   const other = otherCurrency(pkg, due, rate);

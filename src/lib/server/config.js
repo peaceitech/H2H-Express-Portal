@@ -1,11 +1,12 @@
 import { COUNTRIES } from "@/components/admin/countries";
 import { DIRECTIONS } from "@/components/admin/shipping-routes";
 import { withDefaults } from "@/lib/portal-settings";
+import { MAX_PRICE_ITEMS } from "@/lib/pricing";
 
 // Portal configuration shared by every staff member, kept in the "settings" collection
 // (next to the exchange rate):
 //   { _id: "portal", business, pickupReminderDays }
-//   { _id: "rates",  rates:  { [routeCode]: { normal, express } } }      price per kg
+//   { _id: "rates",  rates:  { [routeCode]: { normal, express, items } } }  per-kg and fixed prices (see lib/pricing)
 //   { _id: "routes", custom: { [routeCode]: route }, edits: { [builtInCode]: { branches, defaultBranch } } }
 
 export class InvalidRoute extends Error {
@@ -98,7 +99,43 @@ export function parseRoute(code, body) {
   return { builtIn: false, route };
 }
 
-// { normal, express } prices per kg; either may be left empty. null clears the route's prices.
+function price(raw, field) {
+  const value = Math.round(Number(raw) * 100) / 100;
+  if (!(value > 0) || value > 100000) throw new InvalidRoute("Enter a price above 0.", field);
+  return value;
+}
+
+function slug(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "item";
+}
+
+// Fixed-price items: [{ id?, name, price, maxPrice? }]. Ids are kept when sent, so packages
+// registered earlier still match after a rename; new rows get one from their name.
+function parsePriceItems(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new InvalidRoute("Fixed prices are invalid.", "items");
+  if (value.length > MAX_PRICE_ITEMS) throw new InvalidRoute(`Keep it to ${MAX_PRICE_ITEMS} fixed prices.`, "items");
+  const used = new Set();
+  return value.map((row, index) => {
+    const field = `items.${index}`;
+    const name = typeof row?.name === "string" ? row.name.trim().replace(/\s+/g, " ").slice(0, 60) : "";
+    if (!name) throw new InvalidRoute("Give every fixed-price item a name.", field);
+    const out = { id: "", name, price: price(row.price, field) };
+    if (row.maxPrice !== undefined && row.maxPrice !== null && row.maxPrice !== "") {
+      out.maxPrice = price(row.maxPrice, field);
+      if (out.maxPrice <= out.price) throw new InvalidRoute(`${name}: the highest price must be above the lowest.`, field);
+    }
+    const wanted = typeof row.id === "string" && /^[a-z0-9-]{1,30}$/.test(row.id) ? row.id : slug(name);
+    let id = wanted;
+    for (let n = 2; used.has(id); n += 1) id = `${wanted}-${n}`;
+    used.add(id);
+    out.id = id;
+    return out;
+  });
+}
+
+// { normal, express, items } — prices per kg (either may be left empty) and fixed-price items.
+// null clears the route's prices.
 export function parseRates(value) {
   if (value === null) return null;
   const out = {};
@@ -112,5 +149,6 @@ export function parseRates(value) {
     if (!(rate > 0) || rate > 100000) throw new InvalidRoute("Enter a price above 0, or leave it empty.", speed);
     out[speed] = rate;
   }
-  return out.normal === "" && out.express === "" ? null : out;
+  out.items = parsePriceItems(value?.items);
+  return out.normal === "" && out.express === "" && !out.items.length ? null : out;
 }

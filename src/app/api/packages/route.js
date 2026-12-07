@@ -1,5 +1,7 @@
 import { parseHandling } from "@/lib/handling";
+import { PricingError, priceItems } from "@/lib/pricing";
 import { requestScope, requireAccess } from "@/lib/server/auth";
+import { getConfig } from "@/lib/server/config";
 import { emailConfigured, sendPackageConfirmation } from "@/lib/server/email";
 import { getDb, nextSequence } from "@/lib/server/mongodb";
 import { getExchangeRates } from "@/lib/server/exchange";
@@ -53,20 +55,21 @@ function parsePackage(body) {
     const qty = Number.parseInt(item?.qty, 10);
     const kg = Number.parseFloat(item?.kg);
     if (!(qty >= 1) || !(kg > 0)) throw new InvalidRequest(`Item ${index + 1} needs a quantity and weight`);
-    return { description: text(item.description, `Item ${index + 1} description`), qty, kg };
+    // Which fixed price the line uses (null: charged by weight), and the price typed for a range.
+    const priceId = typeof item?.priceId === "string" && item.priceId ? item.priceId.slice(0, 30) : null;
+    const unitPrice = priceId && item?.unitPrice !== undefined && item.unitPrice !== "" ? Number(item.unitPrice) : null;
+    return { description: text(item.description, `Item ${index + 1} description`), qty, kg, priceId, unitPrice };
   });
 
   const photos = Array.isArray(body.photos) ? body.photos.slice(0, 20) : [];
   // Only photos this app stored in R2 as package photos.
   if (!photos.every((photo) => isStoredPhoto(photo, "package"))) throw new InvalidRequest("A photo wasn't uploaded correctly");
 
-  const charge = amount(body.payment?.charge, "Amount to pay");
-  // Never record more than was charged.
+  // The charge itself is worked out in POST from the route's prices, not taken from the browser.
   const method = PAYMENT_METHODS[body.payment?.method];
   if (!method) throw new InvalidRequest("Payment method is invalid");
   // Paying at pickup means nothing is taken at drop-off.
-  const paid =
-    method === PICKUP ? 0 : Math.min(charge, amount(body.payment?.paid ?? 0, "Amount paid"));
+  const paid = method === PICKUP ? 0 : amount(body.payment?.paid ?? 0, "Amount paid");
 
   return {
     route,
@@ -91,7 +94,8 @@ function parsePackage(body) {
       height: Number(height) || null,
     })),
     currency: text(body.currency, "Currency", { max: 3 }).toUpperCase(),
-    charge,
+    // Filled in by POST from the route's prices; amountPaid is capped at the charge there.
+    charge: 0,
     amountPaid: paid,
     method,
     // Filled in from the session by POST.
@@ -211,6 +215,28 @@ export async function POST(request) {
   let claimed = false;
   try {
     const db = await getDb();
+    // Price every line from the route's saved prices; the browser's own total is only a preview.
+    const config = await getConfig(db);
+    let priced;
+    try {
+      priced = priceItems(input.items, config.rates[input.route], input.shipping, { strict: true });
+    } catch (error) {
+      if (error instanceof PricingError) return Response.json({ success: false, error: error.message }, { status: 400 });
+      throw error;
+    }
+    input.items = priced.lines.map(({ description, qty, kg, priceId, unitPrice, amount }) => ({
+      description,
+      qty,
+      kg,
+      priceId,
+      unitPrice,
+      amount,
+      // The fixed price's name when the line used one, so receipts read well after a rename.
+      ...(priceId && { priceName: config.rates[input.route].items.find((entry) => entry.id === priceId)?.name ?? "" }),
+    }));
+    input.charge = priced.total;
+    // Never record more than was charged.
+    input.amountPaid = Math.min(input.charge, input.amountPaid);
     // Registering a public request: claim it first so two staff can't register it twice.
     if (requestCode) {
       const claim = await db
@@ -285,7 +311,19 @@ export async function POST(request) {
       );
 
     return Response.json(
-      { success: true, tracking, receiptNo, date: now.toISOString(), trackUrl, email, telegram: telegram.status },
+      {
+        success: true,
+        tracking,
+        receiptNo,
+        date: now.toISOString(),
+        trackUrl,
+        email,
+        telegram: telegram.status,
+        // What was actually charged and taken, priced here from the route's prices.
+        charge: input.charge,
+        paid: input.amountPaid,
+        items: input.items,
+      },
       { status: 201 },
     );
   } catch (error) {

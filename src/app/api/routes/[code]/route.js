@@ -8,7 +8,7 @@ function failed(error, status = 400, field) {
 
 // PUT /api/routes/:code: { route?, rates?, previousCode?, isNew? }
 //   route: the route as edited on the Routes page (built-in routes keep everything but branches)
-//   rates: { normal, express } price per kg, or null to clear them
+//   rates: { normal, express, items } per-kg and fixed prices, or null to clear them
 //   previousCode: an added route whose countries changed, so it moves to the new code
 //   isNew: true when adding a route, so an existing one with the same countries isn't replaced
 // Returns the whole updated config so every page sees the same thing.

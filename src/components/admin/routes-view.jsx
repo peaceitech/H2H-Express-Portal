@@ -10,6 +10,9 @@ import { useRoutes } from "@/components/admin/routes-store";
 import { RoutesMap } from "@/components/admin/routes-map";
 import { RouteLabel } from "@/components/admin/shipping-routes";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { priceLabel, priceList } from "@/lib/pricing";
+
+const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const SPEEDS = [
   { value: "normal", label: "Normal" },
@@ -58,6 +61,7 @@ function Figure({ label, children, className }) {
 
 function Rates({ code, currency, rates }) {
   const missing = SPEEDS.filter(({ value }) => getRate(rates, code, value) === null);
+  const fixed = priceList(rates[code]);
 
   return (
     <section className="grid gap-2">
@@ -86,6 +90,21 @@ function Rates({ code, currency, rates }) {
             ? "No rates set. Use Edit to add them before taking packages."
             : `${missing.map(({ label }) => label).join(", ")} rate not set.`}
         </p>
+      )}
+      {fixed.length > 0 && (
+        <>
+          <SectionTitle>Fixed prices</SectionTitle>
+          <ul className="grid gap-1 rounded-md border px-3 py-2 text-sm">
+            {fixed.map((item) => (
+              <li key={item.id} className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 truncate">{item.name}</span>
+                <span className="shrink-0 font-mono text-xs font-semibold">
+                  {currency} {priceLabel(item, (value) => money.format(value))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
