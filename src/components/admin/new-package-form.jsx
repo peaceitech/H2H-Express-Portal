@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Check, ImagePlus, MapPin, Plus, Scale, Tag, Truck, UserCheck, X, Zap } from "lucide-react";
-import { HANDLING } from "@/lib/handling";
+import { HANDLING_CHOICES } from "@/lib/handling";
 import { useProfile } from "@/components/admin/profile-store";
 import { PackageReceiptDialog } from "@/components/admin/package-receipt";
 import { uploadPackagePhotos } from "@/lib/upload-photos";
@@ -945,7 +945,7 @@ export function NewPackageForm({ prefill = null }) {
                 aria-label="Special handling"
                 className="w-full"
               >
-                {HANDLING.map(({ key, label }) => {
+                {HANDLING_CHOICES.map(({ key, label }) => {
                   // Handling that costs extra on this route shows its fee, e.g. "Urgent +30.00".
                   const extra = HANDLING_FEES[key]?.amounts[currency];
                   return (
