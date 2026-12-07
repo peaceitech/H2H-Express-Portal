@@ -9,7 +9,7 @@ import { useProfile } from "@/components/admin/profile-store";
 import { PackageReceiptDialog } from "@/components/admin/package-receipt";
 import { uploadPackagePhotos } from "@/lib/upload-photos";
 import { formatMoney, useShippingRates } from "@/components/admin/pricing-store";
-import { HANDLING_FEES, isRange, priceItems, priceLabel, priceList } from "@/lib/pricing";
+import { HANDLING_FEES, isRange, priceItems, priceList } from "@/lib/pricing";
 import { useRoutes } from "@/components/admin/routes-store";
 import { DIRECTIONS, RouteLabel } from "@/components/admin/shipping-routes";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -746,7 +746,7 @@ export function NewPackageForm({ prefill = null }) {
                             <SelectContent>
                               {fixedPrices.map((entry) => (
                                 <SelectItem key={entry.id} value={entry.id}>
-                                  {entry.name} · {priceLabel(entry, money)} {currency}
+                                  {entry.name}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -772,7 +772,6 @@ export function NewPackageForm({ prefill = null }) {
                           />
                         </div>
                       )}
-                      <p className="mt-2 text-xs text-muted-foreground">Priced by quantity, no weight needed.</p>
                     </TabsContent>
 
                     <TabsContent value="other">
