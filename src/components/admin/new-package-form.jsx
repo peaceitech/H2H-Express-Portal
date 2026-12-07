@@ -9,7 +9,7 @@ import { useProfile } from "@/components/admin/profile-store";
 import { PackageReceiptDialog } from "@/components/admin/package-receipt";
 import { uploadPackagePhotos } from "@/lib/upload-photos";
 import { formatMoney, useShippingRates } from "@/components/admin/pricing-store";
-import { isRange, priceItems, priceLabel, priceList } from "@/lib/pricing";
+import { HANDLING_FEES, isRange, priceItems, priceLabel, priceList } from "@/lib/pricing";
 import { useRoutes } from "@/components/admin/routes-store";
 import { DIRECTIONS, RouteLabel } from "@/components/admin/shipping-routes";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -272,6 +272,8 @@ export function NewPackageForm({ prefill = null }) {
     lines.map((line) => (line.fixedMode && !line.fixed ? { ...line, qty: 0 } : line)),
     routeRates,
     shipping,
+    // Special handling can add a fee, e.g. Urgent adds CAD 30.
+    { handling, currency },
   );
   const { rate } = priced;
   const fee = priced.incomplete || choosing ? null : priced.total;
@@ -443,6 +445,7 @@ export function NewPackageForm({ prefill = null }) {
         sender,
         receiver: receiverDetails,
         items: result.items ?? packageItems,
+        fees: result.fees ?? priced.fees,
         totalKg,
         currency,
         fee: charged,
@@ -946,11 +949,16 @@ export function NewPackageForm({ prefill = null }) {
                 aria-label="Special handling"
                 className="w-full"
               >
-                {HANDLING.map(({ key, label }) => (
-                  <ToggleGroupItem key={key} value={key} className="h-9 flex-1 px-2 text-sm">
-                    {label}
-                  </ToggleGroupItem>
-                ))}
+                {HANDLING.map(({ key, label }) => {
+                  // Handling that costs extra on this route shows its fee, e.g. "Urgent +30.00".
+                  const extra = HANDLING_FEES[key]?.amounts[currency];
+                  return (
+                    <ToggleGroupItem key={key} value={key} className="h-9 flex-1 px-2 text-sm">
+                      {label}
+                      {extra > 0 && <span className="font-mono text-xs text-muted-foreground">+{money(extra)}</span>}
+                    </ToggleGroupItem>
+                  );
+                })}
               </ToggleGroup>
               {handling.includes("rush") && (
                 <div className="grid max-w-xs gap-1.5">
@@ -1009,6 +1017,11 @@ export function NewPackageForm({ prefill = null }) {
                   )}
                 </>
               )}
+              {priced.fees.map((extra) => (
+                <SummaryRow key={extra.key} label={extra.label}>
+                  <span className="font-mono">+{formatMoney(extra.amount, currency)}</span>
+                </SummaryRow>
+              ))}
             </dl>
 
             <div className="flex items-baseline justify-between gap-3 rounded-lg border border-brand/60 bg-sidebar-accent p-3">

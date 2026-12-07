@@ -9,6 +9,18 @@
 
 export const MAX_PRICE_ITEMS = 50;
 
+// Extra charges for special handling, by flag and currency. Routes in other currencies don't pay them.
+export const HANDLING_FEES = {
+  urgent: { label: "Urgent handling", amounts: { CAD: 30 } },
+};
+
+// The handling fees that apply to a package: [{ key, label, amount }].
+export function handlingFees(flags, currency) {
+  return (Array.isArray(flags) ? flags : [])
+    .filter((key) => HANDLING_FEES[key]?.amounts[currency] > 0)
+    .map((key) => ({ key, label: HANDLING_FEES[key].label, amount: HANDLING_FEES[key].amounts[currency] }));
+}
+
 function round(value) {
   return Math.round(value * 100) / 100;
 }
@@ -35,9 +47,10 @@ export class PricingError extends Error {
 }
 
 // items: [{ qty, kg, priceId?, unitPrice? }]. Returns each line with its unit price and amount,
-// and the totals. With `strict`, problems throw a PricingError (server); otherwise lines that
-// can't be priced yet just count as 0 (form preview while staff are still typing).
-export function priceItems(items, routeRates, shipping, { strict = false } = {}) {
+// the handling fees for `handling` flags, and the totals. With `strict`, problems throw a
+// PricingError (server); otherwise lines that can't be priced yet just count as 0 (form preview
+// while staff are still typing).
+export function priceItems(items, routeRates, shipping, { strict = false, handling = [], currency = "" } = {}) {
   const rate = kgRate(routeRates, shipping);
   const list = priceList(routeRates);
   let fixedTotal = 0;
@@ -82,13 +95,17 @@ export function priceItems(items, routeRates, shipping, { strict = false } = {})
 
   kgCharged = round(kgCharged);
   const kgTotal = rate === null ? 0 : round(kgCharged * rate);
+  const fees = handlingFees(handling, currency);
+  const feesTotal = round(fees.reduce((sum, fee) => sum + fee.amount, 0));
   return {
     lines,
     rate,
     kgCharged,
     kgTotal,
     fixedTotal: round(fixedTotal),
-    total: round(fixedTotal + kgTotal),
+    fees,
+    feesTotal,
+    total: round(fixedTotal + kgTotal + feesTotal),
     // Some line can't be priced yet (no per-kg price, or a range price not entered).
     incomplete: missing,
   };

@@ -221,7 +221,11 @@ export async function POST(request) {
     const config = await getConfig(db);
     let priced;
     try {
-      priced = priceItems(input.items, config.rates[input.route], input.shipping, { strict: true });
+      priced = priceItems(input.items, config.rates[input.route], input.shipping, {
+        strict: true,
+        handling: input.handling?.flags,
+        currency: input.currency,
+      });
     } catch (error) {
       if (error instanceof PricingError) return Response.json({ success: false, error: error.message }, { status: 400 });
       throw error;
@@ -237,6 +241,8 @@ export async function POST(request) {
       ...(priceId && { priceName: config.rates[input.route].items.find((entry) => entry.id === priceId)?.name ?? "" }),
     }));
     input.charge = priced.total;
+    // Extra charges for special handling (e.g. urgent), included in the charge.
+    if (priced.fees.length) input.fees = priced.fees;
     // Never record more than was charged.
     input.amountPaid = Math.min(input.charge, input.amountPaid);
     // Registering a public request: claim it first so two staff can't register it twice.
@@ -324,6 +330,7 @@ export async function POST(request) {
         // What was actually charged and taken, priced here from the route's prices.
         charge: input.charge,
         paid: input.amountPaid,
+        fees: priced.fees,
         items: input.items,
       },
       { status: 201 },

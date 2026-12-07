@@ -102,6 +102,8 @@ export async function buildReceiptPdf(receipt, trackUrl) {
   );
   divider();
   row("Total weight", `${receipt.totalKg.toFixed(1)} kg`);
+  // Special handling fees (e.g. urgent), already included in the charge.
+  (receipt.fees ?? []).forEach((extra) => row(extra.label, `+${money(extra.amount)}`));
   row("Charged", money(receipt.fee));
   if (receipt.method === "Pay at pickup") row("Payment", "Pay when collecting the package");
   else row(`Paid (${receipt.method})`, money(receipt.paid));
