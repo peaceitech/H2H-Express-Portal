@@ -776,9 +776,6 @@ export function NewPackageForm({ prefill = null }) {
 
                     <TabsContent value="other">
                       {otherFields}
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {rate === null ? "No price per kg set for this route." : `Charged by weight at ${money(rate)} ${currency}/kg.`}
-                      </p>
                     </TabsContent>
                   </Tabs>
                 );
