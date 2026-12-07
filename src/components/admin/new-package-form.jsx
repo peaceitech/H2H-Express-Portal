@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Check, ImagePlus, MapPin, Plus, Truck, UserCheck, X, Zap } from "lucide-react";
+import { Check, ImagePlus, MapPin, Plus, Scale, Tag, Truck, UserCheck, X, Zap } from "lucide-react";
 import { HANDLING } from "@/lib/handling";
 import { useProfile } from "@/components/admin/profile-store";
 import { PackageReceiptDialog } from "@/components/admin/package-receipt";
@@ -26,11 +26,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
-// The type-select value for "Other" lines, charged per kg.
-const PER_KG = "per-kg";
+// A blank item. It opens on the "Fixed price" tab; routes without fixed prices only show "Other".
+function newItem(id) {
+  return { id, mode: "fixed", description: "", qty: "1", kg: "", priceId: null, unitPrice: "" };
+}
 
 const SHIPPING_OPTIONS = [
   { value: "normal", title: "Normal", detail: "About 8 days", icon: Truck },
@@ -194,8 +197,12 @@ export function NewPackageForm({ prefill = null }) {
           description: item.description,
           qty: String(item.qty),
           kg: String(item.kg),
+          // Requests from the public page don't say which fixed price applies; staff choose.
+          mode: "other",
+          priceId: null,
+          unitPrice: "",
         }))
-      : [{ id: 1, description: "", qty: "1", kg: "" }],
+      : [newItem(1)],
   );
   // Photos the customer already uploaded with their request.
   const [customerPhotos, setCustomerPhotos] = useState(prefill?.photos ?? []);
@@ -239,28 +246,46 @@ export function NewPackageForm({ prefill = null }) {
       ? directionConfig.defaultBranch
       : branches[0][0];
   const branch = directionConfig.branches[activeBranchCode];
-  // Fixed-price items have no weight; only the per-kg lines add up.
-  const totalKg = items.reduce((sum, item) => sum + (item.priceId ? 0 : Number.parseFloat(item.kg) || 0), 0);
   const shippingOption = SHIPPING_OPTIONS.find((option) => option.value === shipping);
   const rates = useShippingRates();
   const routeRates = rates[directionConfig.code];
   const fixedPrices = priceList(routeRates);
   const { currency } = directionConfig;
-  // Fixed-price items cost their price × qty; "Other" items are charged per kg (see lib/pricing).
-  const priced = priceItems(items, routeRates, shipping);
+  // Each item is on the "Fixed price" tab (price × qty, no weight) or the "Other" tab (charged
+  // per kg). Routes without fixed prices only have "Other". See lib/pricing.
+  const showTabs = fixedPrices.length > 0;
+  const lines = items.map((item) => {
+    const fixedMode = showTabs && item.mode === "fixed";
+    const fixed = fixedMode ? (fixedPrices.find((entry) => entry.id === item.priceId) ?? null) : null;
+    return {
+      ...item,
+      fixedMode,
+      fixed,
+      priceId: fixed?.id ?? null,
+      description: fixedMode ? (fixed?.name ?? "") : item.description,
+      kg: fixedMode ? 0 : item.kg,
+    };
+  });
+  // A "Fixed price" item with nothing chosen yet counts for nothing until it is chosen.
+  const choosing = lines.some((line) => line.fixedMode && !line.fixed);
+  const priced = priceItems(
+    lines.map((line) => (line.fixedMode && !line.fixed ? { ...line, qty: 0 } : line)),
+    routeRates,
+    shipping,
+  );
   const { rate } = priced;
-  const fee = priced.incomplete ? null : priced.total;
-  const hasFixed = items.some((item) => item.priceId);
+  const fee = priced.incomplete || choosing ? null : priced.total;
+  const hasFixed = lines.some((line) => line.fixed);
+  const totalKg = lines.reduce((sum, line) => sum + (line.fixedMode ? 0 : Number.parseFloat(line.kg) || 0), 0);
   const money = (value) => formatMoney(value, currency).replace(`${currency} `, "");
   const payAtPickup = paymentMethod === "pickup";
   const paidNow = payAtPickup ? 0 : Number.parseFloat(amountPaid) || 0;
   const outstanding = fee === null ? null : Math.max(0, fee - paidNow);
 
-  const itemsDone = items.every(
-    (item) =>
-      item.description.trim() &&
-      Number.parseInt(item.qty, 10) >= 1 &&
-      (item.priceId || Number.parseFloat(item.kg) > 0),
+  const itemsDone = lines.every(
+    (line) =>
+      Number.parseInt(line.qty, 10) >= 1 &&
+      (line.fixedMode ? Boolean(line.fixed) : line.description.trim() && Number.parseFloat(line.kg) > 0),
   );
   const steps = [
     { id: "step-package", title: "Package", done: true },
@@ -280,7 +305,7 @@ export function NewPackageForm({ prefill = null }) {
 
   function changeDirection(next) {
     setDirection(next);
-    // Each route has its own fixed prices, so lines go back to "Other" on a new route.
+    // Each route has its own fixed prices, so a chosen fixed price is cleared on a new route.
     if (next !== direction) {
       setItems((current) => current.map((item) => ({ ...item, priceId: null, unitPrice: "" })));
     }
@@ -302,36 +327,12 @@ export function NewPackageForm({ prefill = null }) {
     );
   }
 
-  // Picks a fixed price for the line (or "Other", charged per kg) and names the line after it.
-  function chooseType(id, priceId) {
-    setItems((current) =>
-      current.map((item) => {
-        if (item.id !== id) return item;
-        const previous = fixedPrices.find((entry) => entry.id === item.priceId);
-        const next = fixedPrices.find((entry) => entry.id === priceId);
-        const untouched = !item.description.trim() || item.description === previous?.name;
-        return {
-          ...item,
-          priceId: next ? next.id : null,
-          unitPrice: "",
-          description: next && untouched ? next.name : !next && untouched ? "" : item.description,
-        };
-      }),
-    );
+  function chooseFixed(id, priceId) {
+    setItems((current) => current.map((item) => (item.id === id ? { ...item, priceId, unitPrice: "" } : item)));
   }
 
   function addItem() {
-    setItems((current) => [
-      ...current,
-      {
-        id: Math.max(...current.map((item) => item.id)) + 1,
-        description: "",
-        qty: "1",
-        kg: "",
-        priceId: null,
-        unitPrice: "",
-      },
-    ]);
+    setItems((current) => [...current, newItem(Math.max(...current.map((item) => item.id)) + 1)]);
   }
 
   function removeItem(id) {
@@ -376,11 +377,16 @@ export function NewPackageForm({ prefill = null }) {
       phone: value("receiverPhone"),
       address: value("receiverAddress"),
     };
-    const packageItems = items.map(({ description, qty, kg, priceId, unitPrice }) => ({
+    const unchosen = lines.findIndex((line) => line.fixedMode && !line.fixed);
+    if (unchosen !== -1) {
+      setSaving({ state: "error", message: `Item ${unchosen + 1}: choose the fixed-price item, or switch it to Other.` });
+      return;
+    }
+    const packageItems = lines.map(({ description, qty, kg, priceId, unitPrice }) => ({
       description,
       qty,
       kg,
-      priceId: priceId || null,
+      priceId,
       ...(priceId && unitPrice !== "" && { unitPrice }),
     }));
 
@@ -459,7 +465,7 @@ export function NewPackageForm({ prefill = null }) {
       photoUrls.current.delete(url);
     });
     setPhotos([]);
-    setItems([{ id: 1, description: "", qty: "1", kg: "" }]);
+    setItems([newItem(1)]);
     setAmountPaid("");
     setContactsValid({ sender: Boolean(prefill), receiver: Boolean(receiver) });
     setSubmitted(false);
@@ -610,112 +616,169 @@ export function NewPackageForm({ prefill = null }) {
             title="Items to send"
             description="List everything in this package."
           >
-            <div className="grid gap-2">
-              <div className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem_2.25rem] gap-2 text-sm font-medium">
-                <span>Description</span>
-                <span>Qty</span>
-                <span>KG</span>
-              </div>
-              {items.map((item, index) => {
-                const fixed = fixedPrices.find((entry) => entry.id === item.priceId);
-                const line = priced.lines[index];
-                return (
-                  <div key={item.id} className="grid gap-1.5">
-                    {fixedPrices.length > 0 && (
-                      <div className="flex items-center gap-2">
-                        <Select
-                          value={fixed ? fixed.id : PER_KG}
-                          onValueChange={(value) => chooseType(item.id, value === PER_KG ? null : value)}
-                        >
-                          <SelectTrigger
-                            className="min-w-0 flex-1"
-                            aria-label={`Item ${index + 1} price type`}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value={PER_KG}>
-                              Other · {rate === null ? "per kg (no rate set)" : `${money(rate)} ${currency}/kg`}
-                            </SelectItem>
-                            {fixedPrices.map((entry) => (
-                              <SelectItem key={entry.id} value={entry.id}>
-                                {entry.name} · {priceLabel(entry, money)} {currency}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        {fixed && isRange(fixed) && (
-                          <Input
-                            aria-label={`${fixed.name} price, ${money(fixed.price)} to ${money(fixed.maxPrice)}`}
-                            type="number"
-                            step="0.01"
-                            min={fixed.price}
-                            max={fixed.maxPrice}
-                            required
-                            placeholder="Price"
-                            className="h-8 w-24 font-mono"
-                            value={item.unitPrice ?? ""}
-                            onChange={(event) => updateItem(item.id, "unitPrice", event.target.value)}
-                          />
-                        )}
-                        <span className="w-24 shrink-0 text-right font-mono text-xs text-muted-foreground">
-                          {line?.amount == null ? "—" : formatMoney(line.amount, currency)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem_2.25rem] items-center gap-2">
+            <div className="grid gap-3">
+              {lines.map((line, index) => {
+                const item = items[index];
+                const key = `item-${item.id}`;
+                const amount = line.fixedMode && !line.fixed ? null : priced.lines[index]?.amount;
+                const remove = (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove item ${index + 1}`}
+                    disabled={items.length === 1}
+                    onClick={() => removeItem(item.id)}
+                  >
+                    <X />
+                  </Button>
+                );
+                const price = (
+                  <span className="font-mono text-sm font-semibold">
+                    {amount == null ? "—" : formatMoney(amount, currency)}
+                  </span>
+                );
+                const qty = (
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={`${key}-qty`} className="text-xs text-muted-foreground">
+                      Qty
+                    </Label>
+                    <Input
+                      id={`${key}-qty`}
+                      name={`item-qty-${item.id}`}
+                      type="number"
+                      min="1"
+                      required
+                      className="font-mono"
+                      value={item.qty}
+                      onChange={(event) => updateItem(item.id, "qty", event.target.value)}
+                    />
+                  </div>
+                );
+                const otherFields = (
+                  <div className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem] gap-2">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`${key}-desc`} className="text-xs text-muted-foreground">
+                        Description
+                      </Label>
                       <Input
+                        id={`${key}-desc`}
                         name={`item-desc-${item.id}`}
-                        aria-label={`Item ${index + 1} description`}
                         placeholder="e.g. Clothes"
                         autoComplete="off"
                         required
                         value={item.description}
                         onChange={(event) => updateItem(item.id, "description", event.target.value)}
                       />
+                    </div>
+                    {qty}
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`${key}-kg`} className="text-xs text-muted-foreground">
+                        KG
+                      </Label>
                       <Input
-                        name={`item-qty-${item.id}`}
-                        aria-label={`Item ${index + 1} quantity`}
+                        id={`${key}-kg`}
+                        name={`item-kg-${item.id}`}
                         type="number"
-                        min="1"
+                        step="0.1"
+                        min="0.1"
                         required
                         className="font-mono"
-                        value={item.qty}
-                        onChange={(event) => updateItem(item.id, "qty", event.target.value)}
+                        value={item.kg}
+                        onChange={(event) => updateItem(item.id, "kg", event.target.value)}
                       />
-                      {fixed ? (
-                        // Fixed-price items are priced by quantity, so no weight is asked for.
-                        <span
-                          className="text-center text-sm text-muted-foreground"
-                          title="Priced by quantity, no weight needed"
-                        >
-                          —
-                        </span>
-                      ) : (
-                        <Input
-                          name={`item-kg-${item.id}`}
-                          aria-label={`Item ${index + 1} weight in kilograms`}
-                          type="number"
-                          step="0.1"
-                          min="0.1"
-                          required
-                          className="font-mono"
-                          value={item.kg}
-                          onChange={(event) => updateItem(item.id, "kg", event.target.value)}
-                        />
-                      )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove item ${index + 1}`}
-                        disabled={items.length === 1}
-                        onClick={() => removeItem(item.id)}
-                      >
-                        <X />
-                      </Button>
                     </div>
                   </div>
+                );
+
+                if (!showTabs) {
+                  return (
+                    <div key={item.id} className="grid gap-2 rounded-lg border p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium">Item {index + 1}</span>
+                        <div className="flex items-center gap-1">
+                          {price}
+                          {remove}
+                        </div>
+                      </div>
+                      {otherFields}
+                    </div>
+                  );
+                }
+
+                return (
+                  <Tabs
+                    key={item.id}
+                    value={line.fixedMode ? "fixed" : "other"}
+                    onValueChange={(mode) => updateItem(item.id, "mode", mode)}
+                    className="gap-3 rounded-lg border p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <TabsList aria-label={`Item ${index + 1} type`}>
+                        <TabsTrigger value="fixed">
+                          <Tag aria-hidden="true" />
+                          Fixed price
+                        </TabsTrigger>
+                        <TabsTrigger value="other">
+                          <Scale aria-hidden="true" />
+                          Other item
+                        </TabsTrigger>
+                      </TabsList>
+                      <div className="flex items-center gap-1">
+                        {price}
+                        {remove}
+                      </div>
+                    </div>
+
+                    <TabsContent value="fixed">
+                      <div className="grid grid-cols-[minmax(0,1fr)_4rem] gap-2">
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`${key}-fixed`} className="text-xs text-muted-foreground">
+                            Item
+                          </Label>
+                          <Select value={line.fixed?.id ?? ""} onValueChange={(priceId) => chooseFixed(item.id, priceId)}>
+                            <SelectTrigger id={`${key}-fixed`} className="w-full">
+                              <SelectValue placeholder="Choose an item" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {fixedPrices.map((entry) => (
+                                <SelectItem key={entry.id} value={entry.id}>
+                                  {entry.name} · {priceLabel(entry, money)} {currency}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        {qty}
+                      </div>
+                      {line.fixed && isRange(line.fixed) && (
+                        <div className="mt-2 grid gap-1.5">
+                          <Label htmlFor={`${key}-price`} className="text-xs text-muted-foreground">
+                            Price each ({money(line.fixed.price)}–{money(line.fixed.maxPrice)} {currency})
+                          </Label>
+                          <Input
+                            id={`${key}-price`}
+                            type="number"
+                            step="0.01"
+                            min={line.fixed.price}
+                            max={line.fixed.maxPrice}
+                            required
+                            className="w-32 font-mono"
+                            value={item.unitPrice ?? ""}
+                            onChange={(event) => updateItem(item.id, "unitPrice", event.target.value)}
+                          />
+                        </div>
+                      )}
+                      <p className="mt-2 text-xs text-muted-foreground">Priced by quantity, no weight needed.</p>
+                    </TabsContent>
+
+                    <TabsContent value="other">
+                      {otherFields}
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {rate === null ? "No price per kg set for this route." : `Charged by weight at ${money(rate)} ${currency}/kg.`}
+                      </p>
+                    </TabsContent>
+                  </Tabs>
                 );
               })}
             </div>
