@@ -25,6 +25,20 @@ function round(value) {
   return Math.round(value * 100) / 100;
 }
 
+// A discount staff give at registration: { value }, money off in the route's currency. Returns
+// what it takes off `subtotal` (items plus handling fees). With `strict`, a discount that is
+// negative or more than the subtotal throws; otherwise it is capped (form preview).
+export function discountAmount(discount, subtotal, { strict = false } = {}) {
+  const value = Number.parseFloat(discount?.value);
+  if (!value) return 0;
+  if (strict) {
+    if (!(value > 0)) throw new PricingError("Discount is invalid");
+    if (value > subtotal) throw new PricingError("Discount can't be more than the total");
+  }
+  if (!(value > 0)) return 0;
+  return round(Math.min(subtotal, value));
+}
+
 // The route's per-kg price for this speed, or null while none is set.
 export function kgRate(routeRates, shipping) {
   const rate = Number.parseFloat(routeRates?.[shipping]);
@@ -47,10 +61,15 @@ export class PricingError extends Error {
 }
 
 // items: [{ qty, kg, priceId?, unitPrice? }]. Returns each line with its unit price and amount,
-// the handling fees for `handling` flags, and the totals. With `strict`, problems throw a
+// the handling fees for `handling` flags, the `discount` taken off, and the totals. With `strict`, problems throw a
 // PricingError (server); otherwise lines that can't be priced yet just count as 0 (form preview
 // while staff are still typing).
-export function priceItems(items, routeRates, shipping, { strict = false, handling = [], currency = "" } = {}) {
+export function priceItems(
+  items,
+  routeRates,
+  shipping,
+  { strict = false, handling = [], currency = "", discount = null } = {},
+) {
   const rate = kgRate(routeRates, shipping);
   const list = priceList(routeRates);
   let fixedTotal = 0;
@@ -97,6 +116,8 @@ export function priceItems(items, routeRates, shipping, { strict = false, handli
   const kgTotal = rate === null ? 0 : round(kgCharged * rate);
   const fees = handlingFees(handling, currency);
   const feesTotal = round(fees.reduce((sum, fee) => sum + fee.amount, 0));
+  const subtotal = round(fixedTotal + kgTotal + feesTotal);
+  const discounted = discountAmount(discount, subtotal, { strict });
   return {
     lines,
     rate,
@@ -105,7 +126,10 @@ export function priceItems(items, routeRates, shipping, { strict = false, handli
     fixedTotal: round(fixedTotal),
     fees,
     feesTotal,
-    total: round(fixedTotal + kgTotal + feesTotal),
+    subtotal,
+    // Money taken off by the discount (0 without one).
+    discount: discounted,
+    total: round(subtotal - discounted),
     // Some line can't be priced yet (no per-kg price, or a range price not entered).
     incomplete: missing,
   };

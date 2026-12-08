@@ -212,6 +212,8 @@ export function NewPackageForm({ prefill = null }) {
   const [rushBy, setRushBy] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [amountPaid, setAmountPaid] = useState("");
+  // An optional discount: money off the total, in the route's currency.
+  const [discount, setDiscount] = useState({ value: "" });
   const [receipt, setReceipt] = useState(null);
   const [saving, setSaving] = useState({ state: "idle" });
   const formRef = useRef(null);
@@ -272,11 +274,12 @@ export function NewPackageForm({ prefill = null }) {
     lines.map((line) => (line.fixedMode && !line.fixed ? { ...line, qty: 0 } : line)),
     routeRates,
     shipping,
-    // Special handling can add a fee, e.g. Urgent adds CAD 30.
-    { handling, currency },
+    // Special handling can add a fee, e.g. Urgent adds CAD 30; a discount comes off the total.
+    { handling, currency, discount },
   );
   const { rate } = priced;
   const fee = priced.incomplete || choosing ? null : priced.total;
+  const hasDiscount = Number.parseFloat(discount.value) > 0;
   const hasFixed = lines.some((line) => line.fixed);
   const totalKg = lines.reduce((sum, line) => sum + (line.fixedMode ? 0 : Number.parseFloat(line.kg) || 0), 0);
   const money = (value) => formatMoney(value, currency).replace(`${currency} `, "");
@@ -308,8 +311,10 @@ export function NewPackageForm({ prefill = null }) {
   function changeDirection(next) {
     setDirection(next);
     // Each route has its own fixed prices, so a chosen fixed price is cleared on a new route.
+    // The discount was in the old route's currency, so it is cleared too.
     if (next !== direction) {
       setItems((current) => current.map((item) => ({ ...item, priceId: null, unitPrice: "" })));
+      setDiscount({ value: "" });
     }
     setBranchCode(routeOf(next).defaultBranch);
     setSubmitted(false);
@@ -415,6 +420,9 @@ export function NewPackageForm({ prefill = null }) {
           items: packageItems,
           notes: value("notes"),
           handling: { flags: handling, rushBy },
+          ...(hasDiscount && {
+            discount: { value: discount.value },
+          }),
           photos: [...customerPhotos, ...uploaded],
           ...(prefill?.requestCode && { requestCode: prefill.requestCode }),
           currency,
@@ -446,6 +454,7 @@ export function NewPackageForm({ prefill = null }) {
         receiver: receiverDetails,
         items: result.items ?? packageItems,
         fees: result.fees ?? priced.fees,
+        discount: result.discount ?? (hasDiscount ? { ...discount, amount: priced.discount } : null),
         totalKg,
         currency,
         fee: charged,
@@ -470,6 +479,7 @@ export function NewPackageForm({ prefill = null }) {
     setPhotos([]);
     setItems([newItem(1)]);
     setAmountPaid("");
+    setDiscount({ value: "" });
     setContactsValid({ sender: Boolean(prefill), receiver: Boolean(receiver) });
     setSubmitted(false);
     setReceipt(null);
@@ -1018,7 +1028,42 @@ export function NewPackageForm({ prefill = null }) {
                   <span className="font-mono">+{formatMoney(extra.amount, currency)}</span>
                 </SummaryRow>
               ))}
+              {hasDiscount && (
+                <>
+                  <SummaryRow label="Subtotal">
+                    <span className="font-mono">{fee !== null ? formatMoney(priced.subtotal, currency) : "—"}</span>
+                  </SummaryRow>
+                  <SummaryRow label="Discount">
+                    <span className="font-mono text-status-good">
+                      {fee !== null ? `−${formatMoney(priced.discount, currency)}` : "—"}
+                    </span>
+                  </SummaryRow>
+                </>
+              )}
             </dl>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="discountValue">
+                Discount <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
+              <div className="relative">
+                <Input
+                  id="discountValue"
+                  type="number"
+                  min="0"
+                  max={fee === null ? undefined : priced.subtotal.toFixed(2)}
+                  step="0.01"
+                  placeholder="0.00"
+                  autoComplete="off"
+                  className="pr-12 font-mono"
+                  value={discount.value}
+                  onChange={(event) => setDiscount({ value: event.target.value })}
+                />
+                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-xs text-muted-foreground">
+                  {currency}
+                </span>
+              </div>
+            </div>
 
             <div className="flex items-baseline justify-between gap-3 rounded-lg border border-brand/60 bg-sidebar-accent p-3">
               <span className="text-sm font-medium">Amount to pay</span>

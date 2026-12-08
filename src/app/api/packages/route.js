@@ -39,6 +39,14 @@ function contact(value = {}, who) {
   };
 }
 
+// An optional discount: money off in the route's currency. POST checks it against the priced total.
+function discountFields(value) {
+  if (!value) return {};
+  const discountValue = amount(value.value, "Discount");
+  if (!discountValue) return {};
+  return { discount: { value: discountValue } };
+}
+
 function handlingFields(value) {
   const handling = parseHandling(value);
   if (value?.flags?.includes?.("rush") && !handling?.rushBy) throw new InvalidRequest("Choose the date a rush package must arrive by");
@@ -89,6 +97,7 @@ function parsePackage(body) {
     weight: Math.round(parsedItems.reduce((sum, item) => sum + item.kg, 0) * 100) / 100,
     notes: text(body.notes, "Notes", { required: false, max: 2000 }),
     ...handlingFields(body.handling),
+    ...discountFields(body.discount),
     photos: photos.map(({ url, key, width, height }) => ({
       url,
       key,
@@ -145,6 +154,8 @@ const LIST_FIELDS = {
   cashier: 1,
   notes: 1,
   handling: 1,
+  // A discount given at registration (already off the charge).
+  discount: 1,
   date: 1,
   // What's inside, shown as the package name.
   "items.description": 1,
@@ -225,6 +236,7 @@ export async function POST(request) {
         strict: true,
         handling: input.handling?.flags,
         currency: input.currency,
+        discount: input.discount,
       });
     } catch (error) {
       if (error instanceof PricingError) return Response.json({ success: false, error: error.message }, { status: 400 });
@@ -243,6 +255,10 @@ export async function POST(request) {
     input.charge = priced.total;
     // Extra charges for special handling (e.g. urgent), included in the charge.
     if (priced.fees.length) input.fees = priced.fees;
+    // The discount with the total before it and who gave it; already off the charge.
+    if (input.discount) {
+      input.discount = { ...input.discount, amount: priced.discount, subtotal: priced.subtotal, by: access.user.name };
+    }
     // Never record more than was charged.
     input.amountPaid = Math.min(input.charge, input.amountPaid);
     // Registering a public request: claim it first so two staff can't register it twice.
@@ -331,6 +347,7 @@ export async function POST(request) {
         charge: input.charge,
         paid: input.amountPaid,
         fees: priced.fees,
+        discount: input.discount ?? null,
         items: input.items,
       },
       { status: 201 },
