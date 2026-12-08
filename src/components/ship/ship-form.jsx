@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Script from "next/script";
-import { Check, ImagePlus, MapPin, Plus, X } from "lucide-react";
+import { Check, ImagePlus, MapPin, Plus, Scale, Tag, X } from "lucide-react";
 import { DIRECTIONS, RouteLabel } from "@/components/admin/shipping-routes";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 
 const RECAPTCHA_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
@@ -35,6 +36,11 @@ const CONSENT_POINTS = [
   "Hand to Hand Express may contact me by email, phone, SMS or WhatsApp about this shipment.",
   "Delivery times may vary because of customs, airline, courier or operational delays.",
 ];
+
+// A blank item. It opens on the "Fixed price" tab; routes without fixed-price items only show "Other".
+function newItem(id) {
+  return { id, mode: "fixed", desc: "", qty: "1", kg: "", priceId: null };
+}
 
 // 16px text stops phones zooming into fields; 44px rows are easy to tap.
 const FIELD = "h-11 rounded-md text-base md:text-sm";
@@ -253,7 +259,16 @@ function ShipForm({ pass, onExpire, onSent }) {
   const [direction, setDirection] = useState("CAET");
   const [shipping, setShipping] = useState("normal");
   const [branchCode, setBranchCode] = useState(DIRECTIONS.CAET.defaultBranch);
-  const [items, setItems] = useState([{ id: 1, desc: "", qty: "1", kg: "" }]);
+  const [items, setItems] = useState([newItem(1)]);
+  // Each route's fixed-price items, by name only (prices are confirmed at the office).
+  const [fixedItems, setFixedItems] = useState({});
+  useEffect(() => {
+    fetch("/api/ship-items")
+      .then((response) => response.json())
+      .then((result) => result.success && setFixedItems(result.items))
+      // Without the list, every item is simply described and weighed ("Other").
+      .catch(() => {});
+  }, []);
   const [photo, setPhoto] = useState(null);
   const [photoUrl, setPhotoUrl] = useState(null);
 
@@ -279,12 +294,23 @@ function ShipForm({ pass, onExpire, onSent }) {
   const route = DIRECTIONS[direction];
   const branches = Object.entries(route.branches);
   const branch = route.branches[branchCode] ?? route.branches[route.defaultBranch];
-  const totalKg = items.reduce((sum, item) => sum + (Number.parseFloat(item.kg) || 0), 0);
+  const fixedList = fixedItems[direction] ?? [];
+  // Each item is on the "Fixed price" tab (pick from the route's list, no weight) or the "Other"
+  // tab (describe and weigh it). Routes without fixed-price items only have "Other".
+  const showTabs = fixedList.length > 0;
+  const lines = items.map((item) => {
+    const fixedMode = showTabs && item.mode === "fixed";
+    const fixed = fixedMode ? (fixedList.find((entry) => entry.id === item.priceId) ?? null) : null;
+    return { ...item, fixedMode, fixed };
+  });
+  const totalKg = lines.reduce((sum, line) => sum + (line.fixedMode ? 0 : Number.parseFloat(line.kg) || 0), 0);
   const busy = status.state === "processing" || status.state === "submitting";
 
   function changeDirection(next) {
     setDirection(next);
     setBranchCode(DIRECTIONS[next].defaultBranch);
+    // Each route has its own fixed-price items, so a chosen one is cleared on a new route.
+    if (next !== direction) setItems((current) => current.map((item) => ({ ...item, priceId: null })));
   }
 
   function updateItem(id, field, value) {
@@ -294,13 +320,18 @@ function ShipForm({ pass, onExpire, onSent }) {
   function addItem() {
     const id = nextItemId.current;
     nextItemId.current += 1;
-    setItems((current) => [...current, { id, desc: "", qty: "1", kg: "" }]);
+    setItems((current) => [...current, newItem(id)]);
   }
 
   async function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const value = (name) => form.elements[name].value;
+    const unchosen = lines.findIndex((line) => line.fixedMode && !line.fixed);
+    if (unchosen !== -1) {
+      setStatus({ state: "error", message: `Item ${unchosen + 1}: choose the item, or switch it to Other item.` });
+      return;
+    }
     const data = {
       direction,
       branchCode: branches.length > 1 ? branchCode : branches[0][0],
@@ -315,7 +346,11 @@ function ShipForm({ pass, onExpire, onSent }) {
       receiverAddress: value("receiverAddress"),
       receiverEmail: value("receiverEmail"),
       notes: value("notes"),
-      items: items.map(({ desc, qty, kg }) => ({ desc, qty, kg })),
+      items: lines.map((line) =>
+        line.fixedMode
+          ? { priceId: line.fixed.id, desc: line.fixed.name, qty: line.qty, kg: 0 }
+          : { desc: line.desc, qty: line.qty, kg: line.kg },
+      ),
       photoBase64: null,
       photoMimeType: null,
       startedAt: openedAt.current,
@@ -461,58 +496,133 @@ function ShipForm({ pass, onExpire, onSent }) {
       </Section>
 
       <Section number="03" title="Items to send" description="List everything in this package.">
-        <div className="grid gap-2">
-          <div className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem_2.25rem] gap-2 text-sm font-medium">
-            <span>Description</span>
-            <span>Qty</span>
-            <span>KG</span>
-          </div>
-          {items.map((item, index) => (
-            <div
-              key={item.id}
-              className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem_2.25rem] items-center gap-2"
-            >
-              <Input
-                aria-label={`Item ${index + 1} description`}
-                required
-                placeholder="e.g. Clothes"
-                autoComplete="off"
-                value={item.desc}
-                onChange={(event) => updateItem(item.id, "desc", event.target.value)}
-              />
-              <Input
-                aria-label={`Item ${index + 1} quantity`}
-                required
-                type="number"
-                inputMode="numeric"
-                min="1"
-                className="font-mono"
-                value={item.qty}
-                onChange={(event) => updateItem(item.id, "qty", event.target.value)}
-              />
-              <Input
-                aria-label={`Item ${index + 1} weight in kilograms`}
-                required
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                min="0.1"
-                className="font-mono"
-                value={item.kg}
-                onChange={(event) => updateItem(item.id, "kg", event.target.value)}
-              />
+        <div className="grid gap-3">
+          {lines.map((line, index) => {
+            const key = `item-${line.id}`;
+            const remove = (
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
                 aria-label={`Remove item ${index + 1}`}
                 disabled={items.length === 1}
-                onClick={() => setItems((current) => current.filter((row) => row.id !== item.id))}
+                onClick={() => setItems((current) => current.filter((row) => row.id !== line.id))}
               >
                 <X />
               </Button>
-            </div>
-          ))}
+            );
+            const qty = (
+              <div className="grid gap-1.5">
+                <Label htmlFor={`${key}-qty`} className="text-xs text-muted-foreground">
+                  Qty
+                </Label>
+                <Input
+                  id={`${key}-qty`}
+                  required
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  className="font-mono"
+                  value={line.qty}
+                  onChange={(event) => updateItem(line.id, "qty", event.target.value)}
+                />
+              </div>
+            );
+            const otherFields = (
+              <div className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem] gap-2">
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`${key}-desc`} className="text-xs text-muted-foreground">
+                    Description
+                  </Label>
+                  <Input
+                    id={`${key}-desc`}
+                    required
+                    placeholder="e.g. Clothes"
+                    autoComplete="off"
+                    value={line.desc}
+                    onChange={(event) => updateItem(line.id, "desc", event.target.value)}
+                  />
+                </div>
+                {qty}
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`${key}-kg`} className="text-xs text-muted-foreground">
+                    KG
+                  </Label>
+                  <Input
+                    id={`${key}-kg`}
+                    required
+                    type="number"
+                    inputMode="decimal"
+                    step="0.1"
+                    min="0.1"
+                    className="font-mono"
+                    value={line.kg}
+                    onChange={(event) => updateItem(line.id, "kg", event.target.value)}
+                  />
+                </div>
+              </div>
+            );
+
+            if (!showTabs) {
+              return (
+                <div key={line.id} className="grid gap-2 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium">Item {index + 1}</span>
+                    {remove}
+                  </div>
+                  {otherFields}
+                </div>
+              );
+            }
+
+            return (
+              <Tabs
+                key={line.id}
+                value={line.fixedMode ? "fixed" : "other"}
+                onValueChange={(mode) => updateItem(line.id, "mode", mode)}
+                className="gap-3 rounded-lg border p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <TabsList aria-label={`Item ${index + 1} type`}>
+                    <TabsTrigger value="fixed">
+                      <Tag aria-hidden="true" />
+                      Fixed price
+                    </TabsTrigger>
+                    <TabsTrigger value="other">
+                      <Scale aria-hidden="true" />
+                      Other item
+                    </TabsTrigger>
+                  </TabsList>
+                  {remove}
+                </div>
+
+                <TabsContent value="fixed">
+                  <div className="grid grid-cols-[minmax(0,1fr)_4rem] gap-2">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`${key}-fixed`} className="text-xs text-muted-foreground">
+                        Item
+                      </Label>
+                      <Select value={line.fixed?.id ?? ""} onValueChange={(priceId) => updateItem(line.id, "priceId", priceId)}>
+                        <SelectTrigger id={`${key}-fixed`} className="w-full min-w-0">
+                          <SelectValue placeholder="Choose an item" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {fixedList.map((entry) => (
+                            <SelectItem key={entry.id} value={entry.id}>
+                              {entry.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {qty}
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="other">{otherFields}</TabsContent>
+              </Tabs>
+            );
+          })}
         </div>
 
         <Button type="button" variant="outline" className="border-dashed" onClick={addItem}>

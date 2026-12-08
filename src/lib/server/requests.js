@@ -68,13 +68,20 @@ export function parseRequest(body) {
   const branches = route.branches;
   const branchCode = branches[body.branchCode] ? body.branchCode : route.defaultBranch;
 
+  // An item is either one of the route's fixed-price items (priceId, no weight) or "Other",
+  // described and weighed by the customer. Staff check both when registering the package.
   const items = (Array.isArray(body.items) ? body.items.slice(0, 20) : []).map((item, index) => {
     const qty = Number.parseInt(item?.qty, 10);
-    const kg = Number.parseFloat(item?.kg);
-    if (!(qty >= 1 && qty <= 1000) || !(kg > 0 && kg <= 1000)) {
-      throw new Rejected(`Item ${index + 1} needs a quantity and weight`);
-    }
-    return { description: text(item.desc, `Item ${index + 1} description`, { max: 200 }), qty, kg };
+    const priceId = typeof item?.priceId === "string" && item.priceId ? item.priceId.slice(0, 30) : null;
+    const kg = priceId ? 0 : Number.parseFloat(item?.kg);
+    if (!(qty >= 1 && qty <= 1000)) throw new Rejected(`Item ${index + 1} needs a quantity`);
+    if (!priceId && !(kg > 0 && kg <= 1000)) throw new Rejected(`Item ${index + 1} needs a weight`);
+    return {
+      description: text(item.desc, `Item ${index + 1} description`, { max: 200 }),
+      qty,
+      kg,
+      ...(priceId && { priceId }),
+    };
   });
   if (!items.length) throw new Rejected("Add at least one item");
 

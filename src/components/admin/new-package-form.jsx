@@ -196,10 +196,10 @@ export function NewPackageForm({ prefill = null }) {
           id: index + 1,
           description: item.description,
           qty: String(item.qty),
-          kg: String(item.kg),
-          // Requests from the public page don't say which fixed price applies; staff choose.
-          mode: "other",
-          priceId: null,
+          kg: item.priceId ? "" : String(item.kg),
+          // A fixed-price item the customer picked opens on that tab; staff can still change it.
+          mode: item.priceId ? "fixed" : "other",
+          priceId: item.priceId ?? null,
           unitPrice: "",
         }))
       : [newItem(1)],
