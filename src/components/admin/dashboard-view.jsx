@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { addDays, differenceInCalendarDays, format, startOfDay, subDays } from "date-fns";
+import { addDays, addHours, differenceInCalendarDays, format, startOfDay, subDays } from "date-fns";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   ArrowDown,
@@ -32,11 +32,15 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
+// `bucketHours` is the width of one chart bar; `tickInterval` skips axis labels so they don't crowd.
 const RANGES = [
-  { days: 7, bucket: 1 },
-  { days: 30, bucket: 3 },
-  { days: 90, bucket: 9 },
+  { days: 1, bucketHours: 1, tickInterval: 2, toggle: "Today", period: "Today", since: "yesterday", empty: "today" },
+  { days: 7, bucketHours: 24, tickInterval: 0, toggle: "7 days", period: "Last 7 days", since: "7 days ago", empty: "in the last 7 days" },
+  { days: 30, bucketHours: 72, tickInterval: 1, toggle: "30 days", period: "Last 30 days", since: "30 days ago", empty: "in the last 30 days" },
+  { days: 90, bucketHours: 216, tickInterval: 1, toggle: "90 days", period: "Last 90 days", since: "90 days ago", empty: "in the last 90 days" },
 ];
+
+const rangeOf = (days) => RANGES.find((option) => option.days === days);
 
 // Route pairs take the existing series colours in order; the first two match the old chart.
 const SERIES_COLORS = [
@@ -192,7 +196,7 @@ function VolumeCard({ buckets, series, range, tickInterval }) {
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
         <div className="grid gap-1">
           <CardTitle>Package volume</CardTitle>
-          <CardDescription>Last {range} days</CardDescription>
+          <CardDescription>{rangeOf(range).period}</CardDescription>
         </div>
         {/* Legend height is reserved while loading so the chart doesn't shift when it appears. */}
         <div className="flex min-h-12 flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -209,7 +213,7 @@ function VolumeCard({ buckets, series, range, tickInterval }) {
       <CardContent>
         {series.length === 0 ? (
           <p className="grid h-60 place-items-center text-sm text-muted-foreground">
-            No packages in the last {range} days
+            No packages {rangeOf(range).empty}
           </p>
         ) : (
           <ChartContainer
@@ -468,7 +472,7 @@ function countAt(packages, status, moment) {
 }
 
 function buildDashboard(packages, today, range) {
-  const { bucket } = RANGES.find((option) => option.days === range);
+  const { bucketHours, tickInterval, period, since } = rangeOf(range);
   const end = addDays(startOfDay(today), 1);
   const start = subDays(end, range);
   const previousStart = subDays(start, range);
@@ -487,11 +491,11 @@ function buildDashboard(packages, today, range) {
 
   // Every card has the same shape: a number and its change against the period (or, for live
   // counts, against the same moment one period ago).
-  const ago = `Now · vs ${range} days ago`;
+  const ago = `Now · vs ${since}`;
   const kpis = [
     {
       title: "Packages registered",
-      caption: `Last ${range} days`,
+      caption: period,
       icon: Package,
       value: number.format(registered.length),
       detail: <Trend value={change(registered.length, registeredBefore)} />,
@@ -519,7 +523,7 @@ function buildDashboard(packages, today, range) {
     },
     {
       title: "Delivered",
-      caption: `Last ${range} days`,
+      caption: period,
       icon: CircleCheck,
       value: number.format(delivered),
       detail: <Trend value={change(delivered, deliveredBefore)} />,
@@ -539,10 +543,11 @@ function buildDashboard(packages, today, range) {
   const keyOf = new Map(series.map(({ key, label }) => [label, key]));
 
   const buckets = [];
-  for (let offset = 0; offset < range; offset += bucket) {
-    const from = addDays(start, offset);
-    const to = addDays(from, bucket);
-    const row = { label: format(from, "MMM d") };
+  // Today is charted by the hour; longer ranges by day (or groups of days).
+  for (let offset = 0; offset < range * 24; offset += bucketHours) {
+    const from = addHours(start, offset);
+    const to = addHours(from, bucketHours);
+    const row = { label: format(from, range === 1 ? "h a" : "MMM d") };
     series.forEach(({ key }) => {
       row[key] = 0;
     });
@@ -554,7 +559,7 @@ function buildDashboard(packages, today, range) {
     buckets.push(row);
   }
 
-  return { kpis, series, buckets, tickInterval: bucket === 1 ? 0 : 1 };
+  return { kpis, series, buckets, tickInterval };
 }
 
 export function DashboardView() {
@@ -615,13 +620,13 @@ export function DashboardView() {
           aria-label="Date range"
           className="rounded-sm bg-muted p-1"
         >
-          {RANGES.map(({ days }) => (
+          {RANGES.map(({ days, toggle }) => (
             <ToggleGroupItem
               key={days}
               value={String(days)}
               className="h-7 rounded-md px-3 text-muted-foreground hover:bg-transparent data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm"
             >
-              {days} days
+              {toggle}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
