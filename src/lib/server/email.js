@@ -52,15 +52,28 @@ function row(label, value) {
   </tr>`;
 }
 
-function confirmationHtml(pkg, trackUrl, withLogo) {
+// Staff can leave the price and payment details out of the email (`showPrices` false).
+function confirmationHtml(pkg, trackUrl, withLogo, showPrices) {
   const balance = Math.max(0, pkg.charge - pkg.amountPaid);
   const items = pkg.items
     .map((item) => {
-      // Fixed-price items show their price; the rest show their weight.
-      const detail = item.priceId ? money(item.amount, pkg.currency) : `${item.kg} kg`;
-      return `${escapeHtml(item.description)} × ${item.qty} (${detail})`;
+      // Fixed-price items show their price (only when prices are shown); the rest their weight.
+      const detail = item.priceId ? (showPrices ? money(item.amount, pkg.currency) : "") : `${item.kg} kg`;
+      return `${escapeHtml(item.description)} × ${item.qty}${detail ? ` (${detail})` : ""}`;
     })
     .join("<br>");
+  const payment = showPrices
+    ? [
+        // Special handling fees and any discount, both already in the charge.
+        ...(pkg.fees ?? []).map((fee) => row(fee.label, `+${money(fee.amount, pkg.currency)}`)),
+        pkg.discount?.amount > 0 ? row("Discount", `−${money(pkg.discount.amount, pkg.currency)}`) : "",
+        row("Charged", money(pkg.charge, pkg.currency)),
+        pkg.paymentMethod === "Pay at pickup"
+          ? row("Payment", "Pay when you collect the package")
+          : row("Paid", money(pkg.amountPaid, pkg.currency)),
+        row("Balance due", `<strong>${money(balance, pkg.currency)}</strong>`),
+      ].join("")
+    : "";
 
   return `<!doctype html>
 <html><body style="margin:0;background:#f3f4f6;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
@@ -101,22 +114,10 @@ function confirmationHtml(pkg, trackUrl, withLogo) {
             ${row("Receiver", `${escapeHtml(pkg.receiverContact.name)}<br><span style="color:#6b7280">${escapeHtml(pkg.receiverContact.phone)}</span>`)}
             ${row("Items", items)}
             ${row("Total weight", `${pkg.weight.toFixed(1)} kg`)}
-            ${row("Charged", money(pkg.charge, pkg.currency))}
-            ${
-              pkg.paymentMethod === "Pay at pickup"
-                ? row("Payment", "Pay when you collect the package")
-                : row("Paid", money(pkg.amountPaid, pkg.currency))
-            }
-            ${row("Balance due", `<strong>${money(balance, pkg.currency)}</strong>`)}
+            ${payment}
           </table>
         </td></tr>
-        <tr><td style="padding:8px 24px 24px">
-          <p style="margin:0;background:#f3f4f6;border-radius:8px;padding:12px;font-size:13px;line-height:1.5;color:#374151">
-            <strong>Picking up:</strong> forward this email to ${escapeHtml(pkg.receiverContact.name)}.
-            To collect the package they must bring this receipt (or the tracking number) and a valid
-            photo ID that matches their name.
-          </p>
-        </td></tr>
+        <tr><td style="padding:0 0 16px"></td></tr>
       </table>
       <p style="margin:16px 0 0;font-size:12px;color:#9ca3af">Hand to Hand Express · Canada, Ethiopia and Uganda</p>
     </td></tr>
@@ -124,7 +125,7 @@ function confirmationHtml(pkg, trackUrl, withLogo) {
 </body></html>`;
 }
 
-function confirmationText(pkg, trackUrl) {
+function confirmationText(pkg, trackUrl, showPrices) {
   return [
     `Hi ${pkg.senderContact.name},`,
     "",
@@ -133,22 +134,20 @@ function confirmationText(pkg, trackUrl) {
     `Tracking number: ${pkg.tracking}`,
     `Track it: ${trackUrl}`,
     `Receipt: ${pkg.receiptNo}`,
-    `Charged: ${money(pkg.charge, pkg.currency)} · Paid: ${money(pkg.amountPaid, pkg.currency)}`,
-    "",
-    `Forward this email to ${pkg.receiverContact.name}. To collect the package they must bring this receipt (or the tracking number) and a valid photo ID that matches their name.`,
+    ...(showPrices ? [`Charged: ${money(pkg.charge, pkg.currency)} · Paid: ${money(pkg.amountPaid, pkg.currency)}`] : []),
     "",
     "Hand to Hand Express",
   ].join("\n");
 }
 
-export async function sendPackageConfirmation(pkg, trackUrl) {
+export async function sendPackageConfirmation(pkg, trackUrl, { showPrices = true } = {}) {
   const logo = await logoAttachment();
   await transporter().sendMail({
     from: process.env.EMAIL_FROM || `Hand to Hand Express <${process.env.SMTP_USER}>`,
     to: pkg.senderContact.email,
     subject: `Package received — tracking number ${pkg.tracking}`,
-    text: confirmationText(pkg, trackUrl),
-    html: confirmationHtml(pkg, trackUrl, Boolean(logo)),
+    text: confirmationText(pkg, trackUrl, showPrices),
+    html: confirmationHtml(pkg, trackUrl, Boolean(logo), showPrices),
     attachments: logo ? [logo] : [],
   });
 }

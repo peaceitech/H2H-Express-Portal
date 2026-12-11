@@ -14,6 +14,7 @@ import { useRoutes } from "@/components/admin/routes-store";
 import { DIRECTIONS, RouteLabel } from "@/components/admin/shipping-routes";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -215,6 +216,8 @@ export function NewPackageForm({ prefill = null }) {
   // An optional discount: money off the total, in the route's currency.
   const [discount, setDiscount] = useState({ value: "" });
   const [receipt, setReceipt] = useState(null);
+  // Whether the sender's confirmation email shows the price, payment and balance due.
+  const [emailPrices, setEmailPrices] = useState(true);
   const [saving, setSaving] = useState({ state: "idle" });
   const formRef = useRef(null);
   const [contactsValid, setContactsValid] = useState({
@@ -427,6 +430,7 @@ export function NewPackageForm({ prefill = null }) {
           ...(prefill?.requestCode && { requestCode: prefill.requestCode }),
           currency,
           payment: { charge, paid, method: paymentMethod, cashier },
+          emailPrices,
         }),
       });
       let result;
@@ -480,6 +484,7 @@ export function NewPackageForm({ prefill = null }) {
     setItems([newItem(1)]);
     setAmountPaid("");
     setDiscount({ value: "" });
+    setEmailPrices(true);
     setContactsValid({ sender: Boolean(prefill), receiver: Boolean(receiver) });
     setSubmitted(false);
     setReceipt(null);
@@ -1153,6 +1158,11 @@ export function NewPackageForm({ prefill = null }) {
               <span className="text-muted-foreground">Cashier</span>
               <span className="font-medium">{profile.name}</span>
             </div>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+              <Checkbox checked={emailPrices} onCheckedChange={(checked) => setEmailPrices(checked === true)} />
+              Include price and balance due in the email
+            </label>
 
             <div className="grid gap-2">
               {saving.state === "error" && (

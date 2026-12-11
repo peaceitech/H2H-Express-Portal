@@ -119,12 +119,12 @@ function siteUrl(request) {
   return (process.env.PUBLIC_SITE_URL || new URL(request.url).origin).replace(/\/$/, "");
 }
 
-async function emailSender(pkg, trackUrl) {
+async function emailSender(pkg, trackUrl, { showPrices = true } = {}) {
   if (!pkg.senderContact.email) return { status: "no-address" };
   if (!emailConfigured()) return { status: "not-configured" };
   try {
-    await sendPackageConfirmation(pkg, trackUrl);
-    return { status: "sent", to: pkg.senderContact.email, at: new Date() };
+    await sendPackageConfirmation(pkg, trackUrl, { showPrices });
+    return { status: "sent", to: pkg.senderContact.email, at: new Date(), ...(!showPrices && { prices: false }) };
   } catch (error) {
     console.error("Confirmation email failed", error);
     return { status: "failed", to: pkg.senderContact.email };
@@ -326,7 +326,7 @@ export async function POST(request) {
 
     // The package is saved either way; email trouble is reported, not fatal.
     const trackUrl = `${siteUrl(request)}/track/${encodeURIComponent(tracking)}`;
-    const [email, telegram] = await Promise.all([emailSender(pkg, trackUrl), announcePackage(pkg, await getExchangeRates(db).catch(() => null))]);
+    const [email, telegram] = await Promise.all([emailSender(pkg, trackUrl, { showPrices: body?.emailPrices !== false }), announcePackage(pkg, await getExchangeRates(db).catch(() => null))]);
     await db
       .collection("packages")
       .updateOne(
