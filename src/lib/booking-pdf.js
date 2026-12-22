@@ -145,12 +145,17 @@ export function buildBookingPdf(booking, { boxes, parties, departure, issued = n
   const rows = boxes.flatMap((box) =>
     box.packages.length ? box.packages.map((pkg) => ({ box, pkg })) : [{ box, pkg: null }],
   );
-  const cols = [
-    { label: "Box", x: margin, w: 24 },
-    { label: "Package", x: margin + 28, w: 40 },
-    { label: "Sender", x: margin + 72, w: 40 },
-    { label: "Receiver", x: margin + 116, w: 40 },
-  ];
+  // The box column is as wide as the longest box code, so a code never breaks; the other three
+  // share what's left, after the gaps and the weight column.
+  style(...LINE_STYLES.strong);
+  const boxWidth = Math.max(22, ...boxes.map((box) => doc.getTextWidth(box.code) + 1));
+  const gap = 4;
+  const share = (inner - boxWidth - gap * 4 - 14) / 3;
+  const cols = [{ label: "Box", x: margin, w: boxWidth }];
+  ["Package", "Sender", "Receiver"].forEach((label) => {
+    const last = cols[cols.length - 1];
+    cols.push({ label, x: last.x + last.w + gap, w: share });
+  });
   const plural = (count, word, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
   const boxLines = (box) =>
     wrap([
