@@ -28,6 +28,10 @@ async function connect() {
     db.collection("bags").createIndex({ "destination.code": 1, status: 1 }),
     db.collection("bags").createIndex({ "items.tracking": 1 }),
     db.collection("packages").createIndex({ "bag.code": 1 }, { sparse: true }),
+    // Airline bookings: a box's `booking` field marks the booking it's on.
+    db.collection("bookings").createIndex({ code: 1 }, { unique: true }),
+    db.collection("bookings").createIndex({ createdAt: -1 }),
+    db.collection("bags").createIndex({ "booking.code": 1 }, { sparse: true }),
     db.collection("bag_exceptions").createIndex({ bagCode: 1, createdAt: 1 }),
     db.collection("bag_exceptions").createIndex({ status: 1, createdAt: -1 }),
   ]);

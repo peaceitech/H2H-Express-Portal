@@ -86,7 +86,7 @@ function visible(user, bag) {
 // ---------------------------------------------------------------------------------------------
 // Helpers
 
-async function inTransaction(db, work) {
+export async function inTransaction(db, work) {
   const session = db.client.startSession();
   try {
     let result;
@@ -124,6 +124,13 @@ async function loadBag(db, code, session) {
   const bag = await db.collection("bags").findOne({ code }, { session });
   if (!bag) throw new BagError("Box not found", 404);
   return bag;
+}
+
+// A box booked with the airline (Airline bookings) stays closed until the booking lets it go.
+function requireNotBooked(bag) {
+  if (bag.booking?.code) {
+    throw new BagError(`This box is in airline booking ${bag.booking.code}. Remove it from the booking first.`, 409);
+  }
 }
 
 function requireStatus(bag, action) {
@@ -349,6 +356,7 @@ export async function reopenBag(db, user, code, reason) {
     const bag = await loadBag(db, code, session);
     if (!visible(user, bag)) throw new BagError("Box not found", 404);
     requireStatus(bag, "reopen");
+    requireNotBooked(bag);
     const now = new Date();
     const to = BAG_TRANSITIONS.reopen.to;
     await moveBag(db, session, bag, "reopen", to, { closedBy: null, closedAt: null }, bagEvent("reopened", bag, user, { to, at: now, notes }));
@@ -367,6 +375,7 @@ export async function cancelBag(db, user, code, reason) {
     const bag = await loadBag(db, code, session);
     if (!visible(user, bag) || !atOrigin(user, bag)) throw new BagError("Only the origin branch can cancel this box.", 403);
     requireStatus(bag, "cancel");
+    requireNotBooked(bag);
     if (neverFilled(bag)) {
       const { deletedCount } = await db.collection("bags").deleteOne(
         { _id: bag._id, status: bag.status, items: { $size: 0 } },
@@ -431,6 +440,22 @@ export async function dispatchBag(db, user, code, body) {
         "Some packages in this box changed since it was closed. Reopen the box and check its packages.",
         409,
       );
+    }
+    // The airline booking this box is on departs once all of its boxes have.
+    if (bag.booking?.code) {
+      const waiting = await db
+        .collection("bags")
+        .countDocuments({ "booking.code": bag.booking.code, status: BAG_STATUS.READY_FOR_DISPATCH, _id: { $ne: bag._id } }, { session });
+      if (!waiting) {
+        await db.collection("bookings").updateOne(
+          { code: bag.booking.code, status: "requested" },
+          {
+            $set: { status: "departed", departedAt: now, updatedAt: now },
+            $push: { events: { type: "departed", by: actor(user), at: now } },
+          },
+          { session },
+        );
+      }
     }
     return { status: to, trackings };
   });
@@ -801,7 +826,7 @@ export async function bagDetails(db, user, code) {
   const [packages, exceptions] = await Promise.all([
     db
       .collection("packages")
-      .find({ tracking: { $in: trackings } }, { projection: { _id: 0, tracking: 1, sender: 1, receiver: 1, to: 1, from: 1, route: 1, weight: 1, status: 1, events: 1, history: 1, exception: 1, bag: 1, branch: 1, "items.description": 1, "items.qty": 1, "photos.url": 1 } })
+      .find({ tracking: { $in: trackings } }, { projection: { _id: 0, tracking: 1, sender: 1, receiver: 1, to: 1, from: 1, route: 1, weight: 1, status: 1, events: 1, history: 1, exception: 1, bag: 1, branch: 1, "items.description": 1, "items.qty": 1, "photos.url": 1, "senderContact.name": 1, "senderContact.address": 1, "senderContact.phone": 1, "receiverContact.name": 1, "receiverContact.address": 1, "receiverContact.phone": 1 } })
       .toArray(),
     db.collection("bag_exceptions").find({ bagCode: bag.code }).sort({ createdAt: 1 }).toArray(),
   ]);

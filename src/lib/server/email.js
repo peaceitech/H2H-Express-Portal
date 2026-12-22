@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import nodemailer from "nodemailer";
+import { buildBookingPdf } from "@/lib/booking-pdf";
 
 // Embedded in the email itself (cid:), so it shows even when the site isn't public yet.
 const LOGO_CID = "h2h-logo";
@@ -384,4 +385,118 @@ export async function sendStatusEmail(pkg, step, { recipient, trackUrl, at = new
     }),
     attachments: logo ? [logo] : [],
   });
+}
+
+// --- Airline bookings ------------------------------------------------------------------------
+// Plain letters to the cargo agent (e.g. ASI), worded like the ones H2H sent by hand.
+
+function letterHtml(paragraphs) {
+  return `<!doctype html>
+<html><body style="margin:0;padding:24px 16px;background:#ffffff">
+<div style="max-width:600px;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">
+${paragraphs.join("\n")}
+</div>
+</body></html>`;
+}
+
+const OFFICE_ADDRESS = "2017 Danforth Ave, Toronto, ON M4C 1J7";
+
+// The sign-off for letters to the cargo agent: who sent it, then a compact company block (logo
+// inline by cid:, name and contacts) and a short confidentiality notice. `sender` is the staff member.
+// Gmail folds text that repeats an earlier email in the thread behind a "•••" button; `unique` (a
+// value that differs per email) is hidden in each block so the whole signature always shows.
+function signatureHtml(business, sender, withLogo, unique = Date.now().toString(36)) {
+  const mark = `<span style="display:none;font-size:0;line-height:0;max-height:0;overflow:hidden;opacity:0;color:transparent">${escapeHtml(unique)}</span>`;
+  const company = business?.name || "Hand to Hand Express";
+  const site = business?.website || "";
+  const siteLabel = site.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const siteHref = site && (/^https?:\/\//.test(site) ? site : `https://${site}`);
+  const muted = "color:#6b7280;text-decoration:none";
+  const contacts = [
+    business?.phone && escapeHtml(business.phone),
+    business?.email && `<a href="mailto:${escapeHtml(business.email)}" style="${muted}">${escapeHtml(business.email)}</a>`,
+    siteLabel && `<a href="${escapeHtml(siteHref)}" style="${muted}">${escapeHtml(siteLabel)}</a>`,
+  ].filter(Boolean);
+
+  return `<div style="margin-top:32px">
+  <p style="margin:0">Kind regards,${mark}</p>
+  <p style="margin:4px 0 0;font-weight:600;color:#111827">${escapeHtml(sender || company)}</p>
+  <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:18px;border-collapse:collapse">
+    <tr>
+      ${
+        withLogo
+          ? `<td style="padding:0 14px 0 0;vertical-align:middle"><img src="cid:${LOGO_CID}" width="56" alt="${escapeHtml(company)}" style="display:block;width:56px;height:auto;border:0"></td>
+      <td style="width:2px;background:#f9c03c;font-size:0;line-height:0">&nbsp;</td>`
+          : ""
+      }
+      <td style="padding:0 0 0 ${withLogo ? "14px" : "0"};vertical-align:middle;font-size:12px;line-height:1.6;color:#6b7280">
+        <div style="font-size:14px;font-weight:600;color:#111827">${escapeHtml(company)}</div>
+        <div>${contacts.join(" &nbsp;|&nbsp; ")}</div>
+        <div>${escapeHtml(OFFICE_ADDRESS)}${mark}</div>
+      </td>
+    </tr>
+  </table>
+  <p style="margin:24px 0 0;padding-top:12px;border-top:1px solid #e5e7eb;font-size:11px;line-height:1.5;color:#9ca3af">This email and any attachments are confidential and intended only for the addressee. If you received it in error, please let us know by reply and delete it.${mark}</p>
+</div>`;
+}
+
+function signatureText(business, sender) {
+  const company = business?.name || "Hand to Hand Express";
+  return [
+    "Kind regards,",
+    sender || company,
+    "",
+    company,
+    [business?.phone, business?.email, business?.website].filter(Boolean).join(" | "),
+    OFFICE_ADDRESS,
+    "",
+    "This email and any attachments are confidential and intended only for the addressee. If you received it in error, please let us know by reply and delete it.",
+  ].filter((line) => line !== undefined && line !== null);
+}
+
+function fromAddress() {
+  return process.env.EMAIL_FROM || `Hand to Hand Express <${process.env.SMTP_USER}>`;
+}
+
+// `booking` as saved (see lib/server/bookings); `boxes` the package list (bookings.packageList).
+// The details and package list go in an attached PDF; the email itself is a short note.
+// Returns { messageId, subject }.
+export async function sendBookingRequest(booking, { business, sender = "", boxes = [], parties, text: words }) {
+  const route = `${booking.depart || booking.origin.country} to ${booking.arrive || booking.destination.country}`;
+  const subject = `Shipment booking request - H2H Express ${route}`;
+  const filename = `Booking-request-${booking.code}.pdf`;
+  cache.h2hLogo ??= await readFile(LOGO_PATH).catch(() => null);
+  const pdf = buildBookingPdf(booking, {
+    boxes,
+    parties,
+    departure: words.departure,
+    logo: cache.h2hLogo ? `data:image/png;base64,${cache.h2hLogo.toString("base64")}` : null,
+    company: { email: business?.email, phone: business?.phone, website: business?.website, address: OFFICE_ADDRESS },
+  });
+  const logo = await logoAttachment();
+  const intro = `Please accept this booking request for an upcoming shipment from ${route}, with a target departure of ${words.departure}. The shipment details and package list are in the attached PDF for your review and confirmation.`;
+
+  const html = letterHtml([
+    `<p style="margin:0 0 20px">Dear ${escapeHtml(booking.agent.name)} Team,</p>`,
+    `<p style="margin:0 0 20px">${escapeHtml(intro)}</p>`,
+    signatureHtml(business, sender, Boolean(logo), `${booking.code}-${Date.now().toString(36)}`),
+  ]);
+  const text = [
+    `Dear ${booking.agent.name} Team,`,
+    "",
+    intro,
+    "",
+    ...signatureText(business, sender),
+  ].join("\n");
+
+  const info = await transporter().sendMail({
+    from: fromAddress(),
+    to: booking.agent.to,
+    cc: booking.agent.cc,
+    subject,
+    text,
+    html,
+    attachments: [{ filename, content: pdf, contentType: "application/pdf" }, ...(logo ? [logo] : [])],
+  });
+  return { messageId: info.messageId, subject };
 }

@@ -45,6 +45,8 @@ const ACCESS = {
     "bags.receive",
     "bags.resolve",
     "bags.reports",
+    // Airline bookings: books closed boxes with the cargo agent, records quotes and payments.
+    "bookings.manage",
   ],
   front_desk: [
     "dashboard",
@@ -92,6 +94,7 @@ const PAGES = [
   ["/admin/staff", "staff.manage"],
   ["/admin/settings", "settings.view"],
   ["/admin/chat", "chat.use"],
+  ["/admin/bookings", "bookings.manage"],
   ["/admin/bags/reports", "bags.reports"],
   ["/admin/bags", "bags.view"],
 ];

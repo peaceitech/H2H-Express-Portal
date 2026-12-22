@@ -1,11 +1,13 @@
 // Browser-only: the printable bag manifest (A4), with real selectable text.
 import { format } from "date-fns";
 import { jsPDF } from "jspdf";
+import { packageName } from "@/components/admin/package-tracking";
 import { bagStatusInfo } from "@/lib/bags";
 
 const LOGO_URL = "/images/logos/logo_header.png";
 const LOGO_RATIO = 259 / 463;
 const INK = [17, 24, 39];
+const BODY = [75, 85, 99];
 const MUTED = [107, 114, 128];
 const LINE = [229, 231, 235];
 
@@ -92,51 +94,78 @@ export async function buildManifestPdf(bag) {
     y += lines.length * 4.2 + 7;
   }
 
-  // Package table
+  // Package table: one row per package, with the full sender and receiver details.
+  const LEADING = 4.2;
+  const bottom = height - 18;
   const cols = [
-    { label: "#", x: margin, w: 8 },
-    { label: "Tracking number", x: margin + 8, w: 42 },
-    { label: "Sender", x: margin + 50, w: 40 },
-    { label: "Receiver", x: margin + 90, w: 40 },
-    { label: "Weight", x: margin + 130, w: 20, align: "right" },
-    { label: "Checked", x: margin + 154, w: 28 },
+    { label: "#", x: margin, w: 7 },
+    { label: "Package", x: margin + 8, w: 36 },
+    { label: "Sender", x: margin + 46, w: 42 },
+    { label: "Receiver", x: margin + 90, w: 42 },
   ];
+  const weightRight = margin + 150;
+  const checkX = margin + 154;
+  const LINE_STYLES = { code: [9, INK, "normal", "courier"], strong: [9, INK, "bold"], body: [8.5, BODY, "normal"] };
+  const wrap = (parts, max) =>
+    parts.flatMap(([kind, value]) => {
+      const words = String(value ?? "").trim();
+      if (!words) return [];
+      textStyle(doc, ...LINE_STYLES[kind]);
+      return doc.splitTextToSize(words, max).map((line) => ({ kind, line }));
+    });
+  // Packages saved without contact details fall back to the name on the box item.
+  const contact = (person, name) =>
+    wrap([["strong", person?.name || name || "—"], ["body", person?.address], ["body", person?.phone]], 40);
+  const newPage = () => {
+    doc.addPage();
+    y = 20;
+    tableHeader();
+  };
   const tableHeader = () => {
     doc.setFillColor(243, 244, 246).rect(margin, y - 4.5, right - margin, 7, "F");
     textStyle(doc, 8, MUTED, "bold");
-    cols.forEach((col) => doc.text(col.label, col.align === "right" ? col.x + col.w : col.x + 1, y, col.align === "right" ? { align: "right" } : undefined));
+    cols.forEach((col) => doc.text(col.label, col.x + 1, y));
+    doc.text("Weight", weightRight, y, { align: "right" });
+    doc.text("Checked", checkX + 1, y);
     y += 7;
   };
   tableHeader();
   bag.items.forEach((item, index) => {
-    if (y > height - 50) {
-      doc.addPage();
-      y = 20;
-      tableHeader();
-    }
+    const pkg = item.package ?? {};
+    const cells = [
+      wrap([["body", String(index + 1)]], cols[0].w),
+      wrap([["code", item.tracking], ["body", packageName(pkg)]], cols[1].w - 2),
+      contact(pkg.senderContact, pkg.sender ?? item.sender),
+      contact(pkg.receiverContact, pkg.receiver ?? item.receiver),
+    ];
+    const lineCount = Math.max(...cells.map((cell) => cell.length));
+    // A row stays on one page.
+    if (y + lineCount * LEADING > bottom) newPage();
+    cells.forEach((cell, column) =>
+      cell.forEach(({ kind, line }, at) => {
+        textStyle(doc, ...LINE_STYLES[kind]);
+        doc.text(line, cols[column].x + 1, y + at * LEADING);
+      }),
+    );
     textStyle(doc, 9);
-    doc.text(String(index + 1), margin + 1, y);
-    textStyle(doc, 9, INK, "normal", "courier");
-    doc.text(item.tracking, cols[1].x + 1, y);
-    textStyle(doc, 9);
-    doc.text(doc.splitTextToSize(item.sender ?? "", cols[2].w - 2)[0] ?? "", cols[2].x + 1, y);
-    doc.text(doc.splitTextToSize(item.receiver ?? "", cols[3].w - 2)[0] ?? "", cols[3].x + 1, y);
-    doc.text(kg(item.weight), cols[4].x + cols[4].w, y, { align: "right" });
+    doc.text(kg(item.weight), weightRight, y, { align: "right" });
     // A box to tick at each end, or the recorded result once received.
     if (item.verification) {
-      doc.text(item.verification[0].toUpperCase() + item.verification.slice(1), cols[5].x + 1, y);
+      doc.text(item.verification[0].toUpperCase() + item.verification.slice(1), checkX + 1, y);
     } else {
-      doc.setDrawColor(...MUTED).setLineWidth(0.3).rect(cols[5].x + 1, y - 3.2, 3.5, 3.5);
-      doc.rect(cols[5].x + 9, y - 3.2, 3.5, 3.5);
+      doc.setDrawColor(...MUTED).setLineWidth(0.3).rect(checkX + 1, y - 3.2, 3.5, 3.5);
+      doc.rect(checkX + 9, y - 3.2, 3.5, 3.5);
     }
-    doc.setDrawColor(...LINE).setLineWidth(0.2).line(margin, y + 2.5, right, y + 2.5);
-    y += 7;
+    y += (lineCount - 1) * LEADING + 3;
+    doc.setDrawColor(...LINE).setLineWidth(0.2).line(margin, y, right, y);
+    y += 5.5;
   });
+  if (y > bottom) newPage();
   textStyle(doc, 9, INK, "bold");
-  doc.text(`Total: ${bag.items.length} ${bag.items.length === 1 ? "package" : "packages"}`, margin + 1, y + 1);
-  doc.text(kg(bag.totalWeight), cols[4].x + cols[4].w, y + 1, { align: "right" });
+  doc.text(`Total: ${bag.items.length} ${bag.items.length === 1 ? "package" : "packages"}`, margin + 1, y);
+  doc.text(kg(bag.totalWeight), weightRight, y, { align: "right" });
   textStyle(doc, 7.5, MUTED);
-  doc.text("Checked: first box at dispatch, second at receipt.", cols[5].x - 40, y + 6);
+  doc.text("Checked: first box at dispatch, second at receipt.", right, y + 5, { align: "right" });
 
   // Signatures
   if (y > height - 45) {

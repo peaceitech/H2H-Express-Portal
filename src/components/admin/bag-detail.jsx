@@ -704,8 +704,9 @@ export function BagDetail({ code }) {
   const status = bag.status;
   const allowed = {
     fill: status === BAG_STATUS.OPEN && access.origin && can(profile, "bags.create"),
-    cancel: [BAG_STATUS.OPEN, BAG_STATUS.READY_FOR_DISPATCH].includes(status) && access.origin && can(profile, "bags.create"),
-    reopen: status === BAG_STATUS.READY_FOR_DISPATCH && can(profile, "bags.resolve"),
+    cancel: [BAG_STATUS.OPEN, BAG_STATUS.READY_FOR_DISPATCH].includes(status) && !bag.booking?.code && access.origin && can(profile, "bags.create"),
+    // A box in an airline booking stays closed until the booking lets it go.
+    reopen: status === BAG_STATUS.READY_FOR_DISPATCH && !bag.booking?.code && can(profile, "bags.resolve"),
     dispatch: status === BAG_STATUS.READY_FOR_DISPATCH && access.origin && can(profile, "bags.dispatch"),
     receive: status === BAG_STATUS.IN_TRANSIT && access.destination && can(profile, "bags.receive"),
   };
@@ -798,6 +799,17 @@ export function BagDetail({ code }) {
             <Field label="Created">{byLine(bag.createdAt, bag.createdBy)}</Field>
             <Field label="Closed">{byLine(bag.closedAt, bag.closedBy)}</Field>
             <Field label="Dispatched">{byLine(bag.dispatchedAt, bag.dispatchedBy)}</Field>
+            {bag.booking?.code && (
+              <Field label="Airline booking">
+                {can(profile, "bookings.manage") ? (
+                  <Link href={`/admin/bookings/${encodeURIComponent(bag.booking.code)}`} className="font-mono hover:underline">
+                    {bag.booking.code}
+                  </Link>
+                ) : (
+                  <span className="font-mono">{bag.booking.code}</span>
+                )}
+              </Field>
+            )}
             <Field label="Received">{byLine(bag.receivedAt, bag.receivedBy)}</Field>
             {bag.dispatch?.transportRef && <Field label="Transport reference">{bag.dispatch.transportRef}</Field>}
             {bag.dispatch?.carrier && <Field label="Vehicle or carrier">{bag.dispatch.carrier}</Field>}

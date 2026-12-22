@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
+import { CargoAgents } from "@/components/admin/cargo-agents";
 import { saveExchangeRates, useExchangeRates } from "@/components/admin/exchange-store";
 import { useProfile } from "@/components/admin/profile-store";
 import { can } from "@/lib/permissions";
@@ -374,6 +375,7 @@ export function SettingsView() {
       {can(profile, "exchange.manage") && <ExchangeRate />}
       <PackageRules />
       <CustomerEmails />
+      {can(profile, "bookings.manage") && <CargoAgents />}
       <Appearance />
     </div>
   );

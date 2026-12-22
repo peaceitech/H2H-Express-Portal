@@ -6,6 +6,7 @@ import {
   MapPin,
   MessagesSquare,
   Package,
+  Plane,
   Settings,
   UserCog,
   Users,
@@ -40,6 +41,7 @@ export const mainNav = [
       { label: "Package issues", href: "/admin/bags/reports", permission: "bags.reports" },
     ],
   },
+  { label: "Airline bookings", href: "/admin/bookings", icon: Plane, permission: "bookings.manage" },
   { label: "Customers", href: "/admin/customers", icon: Users, permission: "customers.view" },
   {
     label: "Payments",
