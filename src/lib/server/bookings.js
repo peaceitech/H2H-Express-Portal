@@ -235,14 +235,8 @@ function parseBoxes(value) {
   });
 }
 
-// A package's sender or receiver; `name` covers packages saved without contact details.
-function contactOf(contact, name) {
-  return { name: contact?.name || name || "—", address: contact?.address ?? "", phone: contact?.phone ?? "" };
-}
-
 // The packages in each box, for the package list in the booking request PDF:
-// [{ code, packages: [{ tracking, name, weight, sender, receiver }] }], sender and receiver being
-// { name, address, phone }.
+// [{ code, packages: [{ tracking, name, weight }] }].
 export async function packageList(db, booking) {
   const codes = booking.boxes.map((box) => box.code);
   const bags = await db.collection("bags").find({ code: { $in: codes } }, { projection: { _id: 0, code: 1, items: 1 } }).toArray();
@@ -250,11 +244,7 @@ export async function packageList(db, booking) {
   const packages = await db
     .collection("packages")
     .find({ tracking: { $in: trackings } }, {
-      projection: {
-        _id: 0, tracking: 1, weight: 1, "items.description": 1, "items.qty": 1, sender: 1, receiver: 1,
-        "senderContact.name": 1, "senderContact.address": 1, "senderContact.phone": 1,
-        "receiverContact.name": 1, "receiverContact.address": 1, "receiverContact.phone": 1,
-      },
+      projection: { _id: 0, tracking: 1, weight: 1, "items.description": 1, "items.qty": 1 },
     })
     .toArray();
   const byTracking = new Map(packages.map((pkg) => [pkg.tracking, pkg]));
@@ -267,8 +257,6 @@ export async function packageList(db, booking) {
         tracking: item.tracking,
         name: packageName(pkg) || "—",
         weight: Number(item.weight ?? pkg.weight ?? 0),
-        sender: contactOf(pkg.senderContact, pkg.sender ?? item.sender),
-        receiver: contactOf(pkg.receiverContact, pkg.receiver ?? item.receiver),
       };
     }),
   }));

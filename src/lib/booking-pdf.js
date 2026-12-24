@@ -47,8 +47,6 @@ export function buildBookingPdf(booking, { boxes, parties, departure, issued = n
       style(...LINE_STYLES[kind]);
       return doc.splitTextToSize(words, max).map((line) => ({ kind, line }));
     });
-  const contactLines = (person, max) =>
-    wrap([["strong", person.name], ["body", person.address], ["body", person.phone]], max);
   // Equal columns, each a small label over its lines. The block is kept on one page.
   const columns = (list) => {
     const gap = 6;
@@ -145,17 +143,30 @@ export function buildBookingPdf(booking, { boxes, parties, departure, issued = n
   const rows = boxes.flatMap((box) =>
     box.packages.length ? box.packages.map((pkg) => ({ box, pkg })) : [{ box, pkg: null }],
   );
-  // The box column is as wide as the longest box code, so a code never breaks; the other three
-  // share what's left, after the gaps and the weight column.
-  style(...LINE_STYLES.strong);
-  const boxWidth = Math.max(22, ...boxes.map((box) => doc.getTextWidth(box.code) + 1));
-  const gap = 4;
-  const share = (inner - boxWidth - gap * 4 - 14) / 3;
-  const cols = [{ label: "Box", x: margin, w: boxWidth }];
-  ["Package", "Sender", "Receiver"].forEach((label) => {
-    const last = cols[cols.length - 1];
-    cols.push({ label, x: last.x + last.w + gap, w: share });
-  });
+  // Each column is as wide as its widest value (header included), and the space left over is
+  // split equally between the four columns, so the gaps between them match. Box codes and
+  // tracking numbers never break; long package contents wrap once the gaps reach their minimum.
+  const widest = (values, styleArgs) => {
+    style(...styleArgs);
+    // +1 mm so text exactly as wide as its column isn't wrapped by rounding.
+    return Math.max(...values.map((value) => doc.getTextWidth(String(value)))) + 1;
+  };
+  const labelStyle = [8, MUTED];
+  const boxWidth = Math.max(widest(["Box"], labelStyle), widest(boxes.map((box) => box.code), LINE_STYLES.strong));
+  const trackingWidth = Math.max(widest(["Tracking number"], labelStyle), widest(packages.map((pkg) => pkg.tracking), LINE_STYLES.strong));
+  const weightWidth = Math.max(widest(["Weight"], labelStyle), widest(packages.map((pkg) => kg(pkg.weight)), [9, INK]));
+  const minGap = 6;
+  const packageRoom = inner - boxWidth - trackingWidth - weightWidth - minGap * 3;
+  const packageWidth = Math.min(
+    packageRoom,
+    Math.max(widest(["Package"], labelStyle), widest(packages.map((pkg) => pkg.name), LINE_STYLES.body)),
+  );
+  const gap = (inner - boxWidth - trackingWidth - packageWidth - weightWidth) / 3;
+  const cols = [
+    { label: "Box", x: margin, w: boxWidth },
+    { label: "Tracking number", x: margin + boxWidth + gap, w: trackingWidth },
+  ];
+  cols.push({ label: "Package", x: cols[1].x + trackingWidth + gap, w: packageWidth });
   const plural = (count, word, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
   const boxLines = (box) =>
     wrap([
@@ -184,38 +195,45 @@ export function buildBookingPdf(booking, { boxes, parties, departure, issued = n
     doc.text("No packages", margin, y);
     y += 7;
   }
+  // The box's summary runs down its column beside the box's packages, so a row is only as tall
+  // as its own package; the group ends below whichever is longer.
+  let boxEnd = 0;
   rows.forEach(({ box, pkg }, index) => {
     const cells = [
-      boxLines(box),
-      pkg ? wrap([["strong", pkg.tracking], ["body", pkg.name]], cols[1].w) : wrap([["body", "No packages"]], cols[1].w),
-      pkg ? contactLines(pkg.sender, cols[2].w) : [],
-      pkg ? contactLines(pkg.receiver, cols[3].w) : [],
+      pkg ? wrap([["strong", pkg.tracking]], cols[1].w) : wrap([["body", "No packages"]], cols[1].w),
+      pkg ? wrap([["body", pkg.name]], cols[2].w) : [],
     ];
-    // A row stays on one page, unless it's longer than a page on its own.
-    const needed = Math.max(...cells.map((cell) => cell.length));
-    if (index && newPageIfNeeded(Math.min(needed * LEADING, bottom - top - 15))) tableHeader();
-    if (boxShown === box.code) cells[0] = [];
-    boxShown = box.code;
-    const lineCount = Math.max(...cells.map((cell) => cell.length));
-    for (let at = 0; at < lineCount; at += 1) {
-      if (newPageIfNeeded(0)) tableHeader();
-      cells.forEach((cell, column) => {
-        if (!cell[at]) return;
-        style(...LINE_STYLES[cell[at].kind]);
-        doc.text(cell[at].line, cols[column].x, y);
+    const summary = boxLines(box);
+    const lineCount = Math.max(1, ...cells.map((cell) => cell.length));
+    const showBox = () => boxShown !== box.code;
+    if (index && newPageIfNeeded((showBox() ? Math.max(lineCount, summary.length) : lineCount) * LEADING)) tableHeader();
+    if (showBox()) {
+      summary.forEach(({ kind, line }, at) => {
+        style(...LINE_STYLES[kind]);
+        doc.text(line, cols[0].x, y + at * LEADING);
       });
-      if (at === 0 && pkg) {
-        style(9, INK);
-        doc.text(kg(pkg.weight), right, y, { align: "right" });
-      }
-      y += LEADING;
+      boxEnd = y + summary.length * LEADING;
+      boxShown = box.code;
     }
+    cells.forEach((cell, column) =>
+      cell.forEach(({ kind, line }, at) => {
+        style(...LINE_STYLES[kind]);
+        doc.text(line, cols[column + 1].x, y + at * LEADING);
+      }),
+    );
+    if (pkg) {
+      style(9, INK);
+      doc.text(kg(pkg.weight), right, y, { align: "right" });
+    }
+    y += lineCount * LEADING;
     const next = rows[index + 1];
     if (next && next.box === box) {
-      doc.setDrawColor(...LINE).setLineWidth(0.25).line(cols[1].x, y, right, y);
-    } else if (next) {
-      rule(y, MUTED, 0.3);
+      doc.setDrawColor(...LINE).setLineWidth(0.25).line(cols[1].x, y - 1, right, y - 1);
+      y += 4;
+      return;
     }
+    y = Math.max(y, boxEnd);
+    if (next) rule(y, MUTED, 0.3);
     y += 6;
   });
   newPageIfNeeded(8);
